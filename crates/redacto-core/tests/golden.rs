@@ -1,12 +1,13 @@
 //! Runs every case in `tests/golden/*.jsonl` against the core.
 
 use redacto_core::{
-    char_offset, char_offsets, redact, AnalyzeOptions, Analyzer, Key, Operators, Session,
-    TokenStyle,
+    byte_offsets, char_offset, char_offsets, redact, AnalyzeOptions, Analyzer, Engine, Finding,
+    Key, Operators, Session, TokenStyle,
 };
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 struct Case {
@@ -57,6 +58,11 @@ fn golden() {
                 serde_json::json!(char_offset(text, byte as usize))
             }
             "analyze" => analyze(&analyzer, &case.input),
+            "analyze_config" => {
+                let engine = Engine::from_json(&case.input["config"])
+                    .unwrap_or_else(|e| panic!("{at}: config: {e}"));
+                analyze(&engine.analyzer, &case.input)
+            }
             "redact" => redact_case(&analyzer, &case.input),
             other => panic!("{at}: no runner for fn {other:?}"),
         };
@@ -84,7 +90,7 @@ fn analyze(analyzer: &Analyzer, input: &serde_json::Value) -> serde_json::Value 
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0),
     };
-    let found = analyzer.analyze(text.as_bytes(), &options);
+    let found = analyzer.analyze_with(text.as_bytes(), &options, &extra_spans(text, input));
     let bytes: Vec<usize> = found.iter().flat_map(|f| [f.start, f.end]).collect();
     let chars = char_offsets(text, &bytes);
     serde_json::Value::Array(
@@ -94,6 +100,29 @@ fn analyze(analyzer: &Analyzer, input: &serde_json::Value) -> serde_json::Value 
             .map(|(f, c)| serde_json::json!([&*f.entity, c[0], c[1], f.score]))
             .collect(),
     )
+}
+
+/// `input.extra_spans` (`[entity, start, end, score]`, character offsets) as byte findings.
+fn extra_spans(text: &str, input: &serde_json::Value) -> Vec<Finding> {
+    let Some(spans) = input.get("extra_spans").and_then(|s| s.as_array()) else {
+        return Vec::new();
+    };
+    let index = |v: &serde_json::Value| v.as_u64().expect("span offset") as usize;
+    let chars: Vec<usize> = spans
+        .iter()
+        .flat_map(|s| [index(&s[1]), index(&s[2])])
+        .collect();
+    let bytes = byte_offsets(text, &chars);
+    spans
+        .iter()
+        .zip(bytes.chunks(2))
+        .map(|(s, b)| Finding {
+            entity: Arc::from(s[0].as_str().expect("span entity")),
+            start: b[0],
+            end: b[1],
+            score: s[3].as_f64().expect("span score"),
+        })
+        .collect()
 }
 
 /// `{"text", "items": [[start, end, entity, new_text, operator]]}` with character offsets.

@@ -86,8 +86,7 @@ impl Operator {
                 };
                 let chars_to_mask = match obj.get("chars_to_mask") {
                     None => usize::MAX,
-                    Some(n) => n
-                        .as_u64()
+                    Some(n) => crate::config::whole(n)
                         .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
                         .ok_or("mask: chars_to_mask must be a non-negative integer")?,
                 };
@@ -129,10 +128,16 @@ impl Default for Operators {
 impl Operators {
     /// Parse `{"DEFAULT": {...}, "EMAIL_ADDRESS": {...}, ...}`; errors name the entity.
     pub fn from_json(v: &Value) -> Result<Operators, String> {
+        Operators::default().overlay(v)
+    }
+
+    /// These operators with `v`'s entries laid over them (per entity; `DEFAULT` replaces the
+    /// default only when `v` names it).
+    pub fn overlay(&self, v: &Value) -> Result<Operators, String> {
         let obj = v
             .as_object()
             .ok_or("operators must be an object keyed by entity type")?;
-        let mut ops = Operators::default();
+        let mut ops = self.clone();
         for (entity, spec) in obj {
             let op = Operator::from_json(spec).map_err(|e| format!("{entity}: {e}"))?;
             if entity == "DEFAULT" {

@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://redacto.invalid/schema/config-v1.json",
+  "title": "redacto config",
+  "description": "Custom rules, dictionaries, allow-list, operators and token style for redacto (version 1). Keys never belong in a config.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "entity": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "not": {
+        "const": "DEFAULT"
+      }
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "operator": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "replace"
+            },
+            "new_value": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "mask"
+            },
+            "masking_char": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1
+            },
+            "chars_to_mask": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "from_end": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "redact",
+                "hash",
+                "pseudonym",
+                "synthetic",
+                "keep"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "entity",
+          "pattern"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "entity": {
+            "$ref": "#/$defs/entity"
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Rust regex syntax: no look-around, no backtracking; write your own \\b."
+          },
+          "score": {
+            "$ref": "#/$defs/score"
+          },
+          "group": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ignore_case": {
+            "type": "boolean"
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1048576,
+            "description": "Longest match in bytes (default 512); longer runs are covered in pieces. Bounds the work per match."
+          }
+        }
+      }
+    },
+    "dictionaries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "entity"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "terms"
+            ],
+            "properties": {
+              "terms": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "path"
+            ]
+          }
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/name"
+          },
+          "entity": {
+            "$ref": "#/$defs/entity"
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string",
+            "description": "Terms file, one per line (# comments), relative to the config file."
+          },
+          "score": {
+            "$ref": "#/$defs/score"
+          },
+          "ignore_case": {
+            "type": "boolean",
+            "description": "ASCII-only case folding; default true."
+          }
+        }
+      }
+    },
+    "allow": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "disable": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "PRIVATE_KEY",
+          "JWT",
+          "API_KEY",
+          "URL_CREDENTIALS",
+          "EMAIL_ADDRESS",
+          "IBAN_CODE",
+          "CREDIT_CARD",
+          "US_SSN",
+          "PHONE_NUMBER",
+          "IP_ADDRESS"
+        ]
+      }
+    },
+    "external_entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entity"
+      }
+    },
+    "operators": {
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [
+          {
+            "const": "DEFAULT"
+          },
+          {
+            "$ref": "#/$defs/entity"
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/operator"
+      }
+    },
+    "token": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "type": "string",
+          "pattern": "\\{hash\\}"
+        },
+        "hash_length": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 32
+        }
+      }
+    }
+  }
+}

@@ -3,7 +3,9 @@
 
 #![forbid(unsafe_code)]
 
+mod config;
 mod detect;
+mod dictionary;
 mod offsets;
 mod operators;
 mod pseudonym;
@@ -12,6 +14,7 @@ mod session;
 mod synthetic;
 mod validate;
 
+pub use config::{Engine, DEFAULT_EXTERNAL_ENTITIES};
 pub use detect::{AnalyzeOptions, Analyzer, Finding, ENTITIES};
 pub use offsets::{byte_offsets, char_offset, char_offsets};
 pub use operators::{redact, Item, Operator, Operators, Redacted};

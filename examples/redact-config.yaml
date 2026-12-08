@@ -1,0 +1,27 @@
+# redacto config, version 1. Load it with: redacto.Redactor.from_config("examples/redact-config.yaml", key=...)
+# The key never goes in this file. Every value below is made up.
+version: 1
+rules:
+  - name: customer id
+    entity: CUSTOMER_ID
+    pattern: '\bCUST-\d{6}\b'
+    score: 0.9
+  - name: ticket number
+    entity: TICKET_ID
+    pattern: 'ticket\s*#(\d{4,})'
+    group: 1
+    ignore_case: true
+dictionaries:
+  - name: staff
+    entity: PERSON
+    path: staff.txt            # one name per line, next to this file
+    terms: [Ada Lovelace]
+allow:
+  - support@example.com
+disable: [IP_ADDRESS]
+operators:
+  DEFAULT: {type: pseudonym}
+  CREDIT_CARD: {type: mask, chars_to_mask: 12}
+  CUSTOMER_ID: {type: hash}
+token:
+  hash_length: 10

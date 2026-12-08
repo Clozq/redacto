@@ -27,9 +27,20 @@ polars = ["polars>=1.0"]
 pandas = ["pandas>=2.0"]
 langchain = ["langchain-core>=0.3"]
 llamaindex = ["llama-index-core>=0.11"]
+yaml = ["pyyaml>=6"]
 
 [dependency-groups]
-dev = ["maturin>=1.9,<2", "ruff", "mypy", "pytest", "pyyaml", "types-pyyaml", "blake3"]
+dev = [
+    "maturin>=1.9,<2",
+    "ruff",
+    "mypy",
+    "pytest",
+    "pyyaml",
+    "types-pyyaml",
+    "blake3",
+    "jsonschema",
+    "types-jsonschema",
+]
 
 [tool.maturin]
 manifest-path = "bindings/python/Cargo.toml"

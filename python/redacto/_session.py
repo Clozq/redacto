@@ -59,11 +59,11 @@ class Session:
     def __repr__(self) -> str:
         return f"Session({len(self)} surrogates)"
 
-    def _warn_if_unkeyed(self) -> None:
+    def _warn_if_unkeyed(self, stacklevel: int = 3) -> None:
         if not self.keyed:
             warnings.warn(
                 "no key given: pseudonyms, hashes and synthetic values are random per process; "
                 "pass key=... for stable ones",
                 NoKeyWarning,
-                stacklevel=3,
+                stacklevel=stacklevel,
             )

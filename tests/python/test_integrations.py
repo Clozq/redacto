@@ -39,7 +39,9 @@ def test_core_install_has_no_python_dependencies() -> None:
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
     project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
     assert project["dependencies"] == []
-    assert set(project["optional-dependencies"]) == {extra for _, _, extra in INTEGRATIONS}
+    # Every integration has an extra; `yaml` (config files) is the one extra that is not one.
+    extras = {extra for _, _, extra in INTEGRATIONS} | {"yaml"}
+    assert set(project["optional-dependencies"]) == extras
 
 
 def test_broken_framework_install_is_not_reported_as_missing(

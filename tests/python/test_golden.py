@@ -13,6 +13,12 @@ RUNNERS: dict[str, Callable[[dict[str, Any]], Any]] = {
         for r in redacto.analyze(i["text"], i.get("entities"), i.get("score_threshold", 0.0))
     ],
     "redact": lambda i: _redact(i),
+    "analyze_config": lambda i: [
+        [r.entity_type, r.start, r.end, r.score]
+        for r in redacto.Redactor(i["config"]).analyze(
+            i["text"], i.get("entities"), i.get("score_threshold", 0.0), i.get("extra_spans")
+        )
+    ],
 }
 
 
@@ -53,6 +59,11 @@ def test_redact_goldens_match_their_independent_source() -> None:
     """`redact_cases.jsonl` equals what the independent (blake3-package) generator computes."""
     committed = (GOLDEN / "redact_cases.jsonl").read_text(encoding="utf-8")
     assert committed == _load_tool("make_redact").render()
+
+
+def test_rules_goldens_match_their_source() -> None:
+    committed = (GOLDEN / "rules_cases.jsonl").read_text(encoding="utf-8")
+    assert committed == _load_tool("make_rules").render(), "regenerate rules_cases.jsonl"
 
 
 def test_analyze_goldens_match_their_source() -> None:

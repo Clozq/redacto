@@ -9,6 +9,8 @@
 //!   (detector, start) pair a separate scan would try is still tried, so results are identical.
 //!
 //! Every candidate passes its validator and a neighbour check; overlaps are resolved in one place.
+//! Custom rules join the solo lane; dictionaries and caller spans join before overlaps are
+//! resolved; allow-listed values are dropped there too.
 //!
 //! Linear time: a rejected candidate retries one byte later, so every pattern that can be
 //! rejected for reasons other than its left neighbour has a short bounded length (the email local
@@ -17,11 +19,14 @@
 //! (JWT, URL credentials, private keys) are only ever rejected on their left edge, if at all.
 //! Large counted repeats are avoided: they blow up the automaton and slow every search.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use regex_automata::util::syntax;
 use regex_automata::{meta, Anchored, Input};
 
+use crate::dictionary::Dictionary;
+use crate::pseudonym::normalize;
 use crate::resolve::resolve;
 use crate::validate::{check, Check};
 
@@ -64,6 +69,9 @@ pub(crate) struct Detector {
     pub(crate) check: Check,
     pub(crate) edge: Edge,
     pub(crate) score: f64,
+    /// Caller rules only: no match is longer than this many bytes, so each search looks at most
+    /// twice this far ahead. Bounds the work per match (see `scan`).
+    pub(crate) window: Option<usize>,
 }
 
 /// The built-in entity types, in the order their detectors run.
@@ -266,11 +274,43 @@ pub struct AnalyzeOptions {
     pub score_threshold: f64,
 }
 
+/// Values never reported, compared per entity after normalization.
+#[derive(Default)]
+pub(crate) struct Allow {
+    values: Vec<String>,
+    by_entity: HashMap<String, HashSet<String>>,
+}
+
+impl Allow {
+    /// `entities`: the names to precompute; others are normalized on demand.
+    pub(crate) fn new(values: Vec<String>, entities: &[String]) -> Allow {
+        let by_entity = entities
+            .iter()
+            .map(|e| (e.clone(), values.iter().map(|v| normalize(e, v)).collect()))
+            .collect();
+        Allow { values, by_entity }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn allows(&self, entity: &str, text: &str) -> bool {
+        let n = normalize(entity, text);
+        match self.by_entity.get(entity) {
+            Some(set) => set.contains(&n),
+            None => self.values.iter().any(|v| normalize(entity, v) == n),
+        }
+    }
+}
+
 /// A set of detectors, built once and shared freely across threads.
 pub struct Analyzer {
     detectors: Vec<Detector>,
     /// One multi-pattern search over every `Digits` detector, used only to find start points.
     digits: Option<meta::Regex>,
+    dictionaries: Vec<Dictionary>,
+    allow: Allow,
 }
 
 /// Build a regex for bytes (matches may split invalid UTF-8; offsets are bytes).
@@ -286,11 +326,40 @@ pub(crate) fn build_regex(
         .map_err(Box::new)
 }
 
+/// A caller's regex rule as a solo detector: Unicode on, no validator, no edge rule (the
+/// pattern says where words end). The caller checked `group` exists.
+pub(crate) fn rule_detector(
+    entity: &str,
+    regex: meta::Regex,
+    pattern: &str,
+    group: usize,
+    score: f64,
+    window: usize,
+) -> Detector {
+    Detector {
+        entity: Arc::from(entity),
+        pattern: pattern.to_string(),
+        regex,
+        lane: Lane::Solo,
+        group,
+        check: Check::None,
+        edge: Edge::Free,
+        score,
+        window: Some(window.max(1)),
+    }
+}
+
 impl Analyzer {
     /// The built-in detectors.
     pub fn builtin() -> Analyzer {
-        let detectors = BUILTIN
+        Analyzer::from_detectors(Analyzer::builtin_detectors(&[]))
+    }
+
+    /// The built-in detectors minus the `disabled` entity types.
+    pub(crate) fn builtin_detectors(disabled: &[String]) -> Vec<Detector> {
+        BUILTIN
             .iter()
+            .filter(|row| !disabled.iter().any(|d| d == row.0))
             .map(
                 |&(entity, pattern, group, check, edge, score, lane)| Detector {
                     entity: Arc::from(entity),
@@ -303,13 +372,21 @@ impl Analyzer {
                     check,
                     edge,
                     score,
+                    window: None,
                 },
             )
-            .collect();
-        Analyzer::from_detectors(detectors)
+            .collect()
     }
 
     pub(crate) fn from_detectors(detectors: Vec<Detector>) -> Analyzer {
+        Analyzer::from_parts(detectors, Vec::new(), Allow::default())
+    }
+
+    pub(crate) fn from_parts(
+        detectors: Vec<Detector>,
+        dictionaries: Vec<Dictionary>,
+        allow: Allow,
+    ) -> Analyzer {
         let refs: Vec<&str> = detectors
             .iter()
             .filter(|d| d.lane == Lane::Digits)
@@ -318,15 +395,21 @@ impl Analyzer {
         // The shared pass has no useful literal either; its prefilter would fire on spaces/dashes.
         let digits = (!refs.is_empty())
             .then(|| build_regex(&refs, false, false).expect("built-in patterns compile"));
-        Analyzer { detectors, digits }
+        Analyzer {
+            detectors,
+            digits,
+            dictionaries,
+            allow,
+        }
     }
 
-    /// Entity types this analyzer can report, each once, in detector order.
+    /// Entity types this analyzer can report, each once: detectors, then dictionaries.
     pub fn entities(&self) -> Vec<Arc<str>> {
         let mut out: Vec<Arc<str>> = Vec::new();
-        for d in &self.detectors {
-            if !out.contains(&d.entity) {
-                out.push(d.entity.clone());
+        let names = self.detectors.iter().map(|d| &d.entity);
+        for e in names.chain(self.dictionaries.iter().map(|d| &d.entity)) {
+            if !out.contains(e) {
+                out.push(e.clone());
             }
         }
         out
@@ -344,13 +427,26 @@ impl Analyzer {
 
     /// Find every entity in `hay`: non-overlapping, sorted by start, byte offsets.
     pub fn analyze(&self, hay: &[u8], options: &AnalyzeOptions) -> Vec<Finding> {
-        let wanted = |d: &Detector| {
-            d.score >= options.score_threshold
+        self.analyze_with(hay, options, &[])
+    }
+
+    /// `analyze`, plus the caller's own spans (from their NER, say) competing under the same
+    /// options, allow-list and overlap rules. Spans that are empty or reach past `hay` are
+    /// ignored (the Python binding refuses them before they get here).
+    pub fn analyze_with(
+        &self,
+        hay: &[u8],
+        options: &AnalyzeOptions,
+        extra: &[Finding],
+    ) -> Vec<Finding> {
+        let wanted_entity = |entity: &str, score: f64| {
+            score >= options.score_threshold
                 && options
                     .entities
                     .as_ref()
-                    .is_none_or(|w| w.iter().any(|e| **e == *d.entity))
+                    .is_none_or(|w| w.iter().any(|e| e == entity))
         };
+        let wanted = |d: &Detector| wanted_entity(&d.entity, d.score);
         let mut candidates = Vec::new();
         let mut push = |i: usize, start: usize, end: usize| {
             let d = &self.detectors[i];
@@ -377,7 +473,34 @@ impl Analyzer {
         if let (Some(digits), false) = (&self.digits, digit_members.is_empty()) {
             scan_digits(digits, &self.detectors, &digit_members, hay, &mut push);
         }
-        resolve(candidates)
+        let first_dictionary = self.detectors.len();
+        for (j, d) in self.dictionaries.iter().enumerate() {
+            if wanted_entity(&d.entity, d.score) {
+                let finding = |start, end| Finding {
+                    entity: d.entity.clone(),
+                    start,
+                    end,
+                    score: d.score,
+                };
+                d.scan(hay, |s, e| {
+                    candidates.push((finding(s, e), first_dictionary + j))
+                });
+            }
+        }
+        let caller = first_dictionary + self.dictionaries.len();
+        for f in extra {
+            if f.start < f.end && f.end <= hay.len() && wanted_entity(&f.entity, f.score) {
+                candidates.push((f.clone(), caller));
+            }
+        }
+        if !self.allow.is_empty() {
+            candidates.retain(|(f, _)| {
+                !self
+                    .allow
+                    .allows(&f.entity, &String::from_utf8_lossy(&hay[f.start..f.end]))
+            });
+        }
+        resolve(candidates, hay)
     }
 }
 
@@ -391,15 +514,34 @@ fn accept(d: &Detector, hay: &[u8], span: (usize, usize)) -> Option<(usize, usiz
 
 /// Run one solo detector over `hay`. A rejected candidate resumes the search one byte after its
 /// start, so a valid value hiding behind a failed one is still found.
+///
+/// A caller's rule searches a window of twice its maximum match length: a leftmost-first search
+/// may run to the end of the input deciding between branches (`a*b|a` on a long run of `a`),
+/// and repeated once per match that is quadratic. In the window, every match of up to that
+/// length is still found (it starts in the first half and ends inside), and the work per search
+/// is bounded. With no match in the window, nothing starts in its first half.
 fn scan(d: &Detector, hay: &[u8], mut found: impl FnMut(usize, usize)) {
     let mut pos = 0;
     let mut caps = d.regex.create_captures();
     while pos <= hay.len() {
-        let input = Input::new(hay).range(pos..);
+        let end = d
+            .window
+            .map_or(hay.len(), |w| pos.saturating_add(2 * w).min(hay.len()));
+        let input = Input::new(hay).range(pos..end);
+        let missed = |pos: usize| match d.window {
+            Some(w) if end < hay.len() => Some(pos + w + 1),
+            _ => None,
+        };
         let (whole, part) = if d.group == 0 {
             match d.regex.search(&input) {
                 Some(m) => ((m.start(), m.end()), Some((m.start(), m.end()))),
-                None => break,
+                None => match missed(pos) {
+                    Some(next) => {
+                        pos = next;
+                        continue;
+                    }
+                    None => break,
+                },
             }
         } else {
             d.regex.search_captures(&input, &mut caps);
@@ -408,13 +550,24 @@ fn scan(d: &Detector, hay: &[u8], mut found: impl FnMut(usize, usize)) {
                     (m.start(), m.end()),
                     caps.get_group(d.group).map(|g| (g.start, g.end)),
                 ),
-                None => break,
+                None => match missed(pos) {
+                    Some(next) => {
+                        pos = next;
+                        continue;
+                    }
+                    None => break,
+                },
             }
         };
         match part.and_then(|span| accept(d, hay, span)) {
             Some((s, e)) => {
                 found(s, e);
                 pos = resume_after(d, whole, e);
+            }
+            // A caller's rule is only ever rejected for an empty group: everything up to the
+            // whole match's end would give the same answer, so skip it (keeps rules linear).
+            None if d.check == Check::None && d.edge == Edge::Free => {
+                pos = whole.1.max(whole.0 + 1);
             }
             None => pos = resume_rejected(d, hay, whole.0),
         }

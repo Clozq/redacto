@@ -17,3 +17,8 @@ debug = "line-tables-only"
 
 [profile.test]
 debug = "line-tables-only"
+
+# Dependencies (regex engines, Aho-Corasick, BLAKE3) optimized even in dev/test builds: tests then
+# time realistic loads, and the debug binding the Python tests use stays fast.
+[profile.dev.package."*"]
+opt-level = 2

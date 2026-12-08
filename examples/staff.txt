@@ -1,0 +1,4 @@
+# Synthetic staff names for the example config.
+Grace Hopper
+Alan Turing
+Katherine Johnson
