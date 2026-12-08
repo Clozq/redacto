@@ -1,9 +1,9 @@
 """Flags values in code, tests and fixtures that don't look synthetic (D-09: no real PII).
 
 Every value redacto's own detectors find in those files must sit in a reserved or test range:
-emails on reserved domains, 555-01xx / UK drama phone numbers, documented test cards, the SSA
-advertising SSNs, documented example IBANs (or bank code TEST), documentation/private IPs, and
-secrets that say FAKE or EXAMPLE.
+emails on reserved domains, 555-01xx / UK drama / French fiction phone numbers, documented test
+cards, the SSA advertising SSNs, documented example IBANs (or bank code TEST),
+documentation/private IPs, and secrets that say FAKE or EXAMPLE.
 """
 
 import ipaddress
@@ -87,8 +87,11 @@ def is_synthetic(entity: str, value: str) -> bool:
         return is_reserved(value.rsplit("@", 1)[-1])
     if entity == "PHONE_NUMBER":
         d = _digits(value)
-        nanp = d[1:] if len(d) == 11 and d.startswith("1") else d
-        uk_drama = d.startswith(("447700900", "442079460"))
+        # Ten digits are NANP only without a `+` (`+47` and eight digits is Norway).
+        plus = value.lstrip().startswith("+")
+        nanp = d[1:] if len(d) == 11 and d.startswith("1") else ("" if plus else d)
+        # Ofcom drama ranges (UK) and ARCEP's fiction range 01 99 00 (France).
+        uk_drama = d.startswith(("447700900", "442079460", "3319900"))
         return (len(nanp) == 10 and nanp[3:6] == "555" and nanp[6:8] == "01") or uk_drama
     if entity == "US_SSN":
         return _digits(value).startswith(("98765432", "666"))

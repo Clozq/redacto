@@ -44,3 +44,5 @@ def test_synthetic_ranges_pass() -> None:
     assert is_synthetic("IP_ADDRESS", "2001:db8::1")
     assert is_synthetic("US_SSN", "987-65-4320")
     assert not is_synthetic("IP_ADDRESS", ".".join(["1"] * 4))
+    # Ten digits after a `+` carry a country code; so 555-01 there is no NANP fiction.
+    assert not is_synthetic("PHONE_NUMBER", "+" + "23 7555 0119")

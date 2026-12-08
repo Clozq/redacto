@@ -29,7 +29,7 @@ langchain = ["langchain-core>=0.3"]
 llamaindex = ["llama-index-core>=0.11"]
 
 [dependency-groups]
-dev = ["maturin>=1.9,<2", "ruff", "mypy", "pytest", "pyyaml", "types-pyyaml"]
+dev = ["maturin>=1.9,<2", "ruff", "mypy", "pytest", "pyyaml", "types-pyyaml", "blake3"]
 
 [tool.maturin]
 manifest-path = "bindings/python/Cargo.toml"

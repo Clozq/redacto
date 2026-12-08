@@ -7,7 +7,7 @@ Fast, deterministic PII and secrets redaction for Python, with a Rust core.
 What it will do (v0.1):
 
 - find emails, phone numbers, SSNs, credit cards, IBANs, IP addresses, API keys, JWTs and private keys in one pass;
-- replace them with stable pseudonyms (`alice@example.com` → `<EMAIL_ADDRESS_7F3A2C>`, the same every time for
+- replace them with stable pseudonyms (`alice@example.com` → `<EMAIL_ADDRESS_7F3A2C1B>`, the same every time for
   the same key), realistic fakes, masks or hashes;
 - restore pseudonyms in an LLM's reply from an encrypted session vault;
 - plug into FastAPI, Django and Django REST Framework, `logging`, Polars, pandas, LangChain and LlamaIndex;

@@ -5,11 +5,18 @@
 
 mod detect;
 mod offsets;
+mod operators;
+mod pseudonym;
 mod resolve;
+mod session;
+mod synthetic;
 mod validate;
 
 pub use detect::{AnalyzeOptions, Analyzer, Finding, ENTITIES};
 pub use offsets::{byte_offsets, char_offset, char_offsets};
+pub use operators::{redact, Item, Operator, Operators, Redacted};
+pub use pseudonym::{normalize, Key, TokenStyle, KEY_CONTEXT};
+pub use session::Session;
 
 /// The crate version; the Python package reports the same string.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

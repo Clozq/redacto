@@ -1,6 +1,9 @@
 //! Runs every case in `tests/golden/*.jsonl` against the core.
 
-use redacto_core::{char_offset, char_offsets, AnalyzeOptions, Analyzer};
+use redacto_core::{
+    char_offset, char_offsets, redact, AnalyzeOptions, Analyzer, Key, Operators, Session,
+    TokenStyle,
+};
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -54,6 +57,7 @@ fn golden() {
                 serde_json::json!(char_offset(text, byte as usize))
             }
             "analyze" => analyze(&analyzer, &case.input),
+            "redact" => redact_case(&analyzer, &case.input),
             other => panic!("{at}: no runner for fn {other:?}"),
         };
         if got != case.expected {
@@ -90,4 +94,32 @@ fn analyze(analyzer: &Analyzer, input: &serde_json::Value) -> serde_json::Value 
             .map(|(f, c)| serde_json::json!([&*f.entity, c[0], c[1], f.score]))
             .collect(),
     )
+}
+
+/// `{"text", "items": [[start, end, entity, new_text, operator]]}` with character offsets.
+fn redact_case(analyzer: &Analyzer, input: &serde_json::Value) -> serde_json::Value {
+    let text = input["text"].as_str().expect("input.text is a string");
+    let key = input["key"].as_str().expect("input.key is a string");
+    let style = TokenStyle {
+        hash_length: input
+            .get("hash_length")
+            .and_then(|v| v.as_u64())
+            .map_or(8, |n| n as usize),
+        ..TokenStyle::default()
+    };
+    let ops = input.get("operators").map_or_else(Operators::default, |o| {
+        Operators::from_json(o).expect("golden operators parse")
+    });
+    let mut session = Session::new(Key::derive(key.as_bytes()), style).expect("valid style");
+    let found = analyzer.analyze(text.as_bytes(), &AnalyzeOptions::default());
+    let out = redact(text, &found, &ops, &mut session);
+    let bytes: Vec<usize> = out.items.iter().flat_map(|i| [i.start, i.end]).collect();
+    let chars = char_offsets(&out.text, &bytes);
+    let items: Vec<serde_json::Value> = out
+        .items
+        .iter()
+        .zip(chars.chunks(2))
+        .map(|(i, c)| serde_json::json!([c[0], c[1], &*i.entity, i.text, i.operator]))
+        .collect();
+    serde_json::json!({"text": out.text, "items": items})
 }

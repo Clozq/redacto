@@ -90,7 +90,7 @@ fn e164(text: &[u8]) -> Option<usize> {
             digits += 1;
             group += 1;
             let group_end = text.get(i + 1).is_none_or(|n| !n.is_ascii_digit());
-            if group_end && group >= 2 && (8..=15).contains(&digits) {
+            if group_end && group >= 2 && (8..=15).contains(&digits) && cut_ok(text, i + 1) {
                 best = Some(i + 1);
             }
         } else {
@@ -119,8 +119,16 @@ fn ssn(text: &[u8]) -> bool {
         || d.iter().all(|&x| x == d[0]))
 }
 
-/// Longest prefix ending at a digit group's end with 13-19 digits, a known IIN for its length,
-/// and a valid Luhn checksum. Returns its byte length.
+/// A place to cut a trimmed match: its end, or before a space (never inside a dashed or dotted
+/// number, whose neighbour rule would then reject the whole match).
+fn cut_ok(text: &[u8], at: usize) -> bool {
+    at == text.len() || text[at] == b' '
+}
+
+/// A prefix ending at a digit group's end (and a valid cut) with 13-19 digits, a known IIN for
+/// its length and a valid Luhn checksum. Standard lengths win (16, then 15), so a card followed
+/// by a CVV or another number is not read as a 19-digit card; otherwise the longest. Returns its
+/// byte length.
 fn card(text: &[u8]) -> Option<usize> {
     let mut ends = Vec::new(); // (byte length, digits so far) at each group end
     let mut digits = Vec::with_capacity(text.len());
@@ -133,10 +141,24 @@ fn card(text: &[u8]) -> Option<usize> {
             }
         }
     }
-    ends.into_iter()
-        .rev()
-        .find(|&(_, n)| (13..=19).contains(&n) && iin_ok(&digits[..n]) && luhn(&digits[..n]))
-        .map(|(len, _)| len)
+    let valid: Vec<(usize, usize)> = ends
+        .into_iter()
+        .filter(|&(len, n)| {
+            (13..=19).contains(&n)
+                && cut_ok(text, len)
+                && iin_ok(&digits[..n])
+                && luhn(&digits[..n])
+        })
+        .collect();
+    let rank = |n: usize| match n {
+        16 => 0,
+        15 => 1,
+        _ => 2,
+    };
+    valid
+        .iter()
+        .min_by_key(|&&(len, n)| (rank(n), usize::MAX - len))
+        .map(|&(len, _)| len)
 }
 
 fn number(digits: &[u8], n: usize) -> u32 {
@@ -374,6 +396,17 @@ mod tests {
         ] {
             assert!(!ssn(bad.as_bytes()), "{bad}");
         }
+    }
+
+    #[test]
+    fn card_prefers_standard_length_and_clean_cuts() {
+        assert_eq!(card(b"4111 1111 1111 1111 987"), Some(19));
+        assert_eq!(card(b"4111-1111-1111-1111 987"), Some(19));
+    }
+
+    #[test]
+    fn e164_never_cuts_inside_a_dashed_number() {
+        assert_eq!(e164(b"+1 (212) 555-0123 4111-1111"), Some(17));
     }
 
     #[test]

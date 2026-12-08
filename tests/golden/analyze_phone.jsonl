@@ -5,3 +5,4 @@
 {"fn": "analyze", "input": {"text": "order 2125550123 and 555-0123 at 12:30"}, "expected": []}
 {"fn": "analyze", "input": {"text": "+44 20 7946 0958 2026-12-08 10:20"}, "expected": [["PHONE_NUMBER", 0, 16, 0.75]]}
 {"fn": "analyze", "input": {"text": "+44 20 7946 0958 3 times"}, "expected": [["PHONE_NUMBER", 0, 16, 0.75]]}
+{"fn": "analyze", "input": {"text": "+1 (212) 555-0123 4111-1111-1111-1111"}, "expected": [["PHONE_NUMBER", 0, 17, 0.75], ["CREDIT_CARD", 18, 37, 1.0]]}

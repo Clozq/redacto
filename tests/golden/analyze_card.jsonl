@@ -4,4 +4,5 @@
 {"fn": "analyze", "input": {"text": "pan=5555555555554444;"}, "expected": [["CREDIT_CARD", 4, 20, 1.0]]}
 {"fn": "analyze", "input": {"text": "4111 1111 1111 1111 123"}, "expected": [["CREDIT_CARD", 0, 19, 1.0]]}
 {"fn": "analyze", "input": {"text": "bad 4111 1111 1111 1112, 1234567890123456, 41111111111111110000"}, "expected": []}
+{"fn": "analyze", "input": {"text": "x 4111-1111-1111-1111 987-65-4320 and 4111 1111 1111 1111 123"}, "expected": [["CREDIT_CARD", 2, 21, 1.0], ["US_SSN", 22, 33, 0.85], ["CREDIT_CARD", 38, 57, 1.0]]}
 {"fn": "analyze", "input": {"text": "cards 4111 1111 1111 1111 4242 4242 4242 4242"}, "expected": [["CREDIT_CARD", 6, 25, 1.0], ["CREDIT_CARD", 26, 45, 1.0]]}
