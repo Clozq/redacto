@@ -26,12 +26,11 @@ import logging
 import os
 import threading
 import traceback
-import warnings
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from redacto._redactor import Redactor
-from redacto._session import NoKeyWarning, _key_for_process
+from redacto._web import key_from_env, settle_key
 
 __all__ = ["RedactingFilter"]
 
@@ -65,24 +64,15 @@ class RedactingFilter(logging.Filter):
         exceptions: bool = True,
     ) -> None:
         super().__init__(name)
-        key: bytes | str | None = os.environ.get(key_env) if key_env else None
-        if key_env and not key:
-            raise ValueError(f"environment variable {key_env!r} is not set or empty")
+        key: bytes | str | None = key_from_env(key_env)
         if redactor is None:
             redactor = (
                 Redactor.from_config(config, key=key) if config is not None else Redactor(key=key)
             )
         self._operators = dict(operators) if operators is not None else None
-        # Settle the key once, here: a warning per record would flood logs, and with
-        # logging.captureWarnings it would come straight back into this filter.
-        if key is None and not redactor._has_key() and redactor._needs_key(self._operators):
-            warnings.warn(
-                "RedactingFilter has no key (set key_env): pseudonyms, hashes and synthetic "
-                "values in logs are stable only within this process",
-                NoKeyWarning,
-                stacklevel=2,
-            )
-            key = _key_for_process()
+        # Settled once, here: with logging.captureWarnings a per-record warning would come
+        # straight back into this filter.
+        key = settle_key(redactor, [self._operators], key, "RedactingFilter")
         self._redactor = redactor
         self._key = key
         self._fields = tuple(fields)

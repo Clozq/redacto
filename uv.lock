@@ -2770,6 +2770,8 @@ yaml = [
 [package.dev-dependencies]
 dev = [
     { name = "blake3" },
+    { name = "fastapi" },
+    { name = "httpx" },
     { name = "jsonschema" },
     { name = "maturin" },
     { name = "mypy" },
@@ -2797,6 +2799,8 @@ provides-extras = ["django", "drf", "fastapi", "langchain", "llamaindex", "panda
 [package.metadata.requires-dev]
 dev = [
     { name = "blake3" },
+    { name = "fastapi", specifier = ">=0.110" },
+    { name = "httpx" },
     { name = "jsonschema" },
     { name = "maturin", specifier = ">=1.9,<2" },
     { name = "mypy" },

@@ -57,6 +57,35 @@ redactor.redact(text, extra_spans=[("PERSON", 0, 12, 0.9)])
 A full example is in `examples/redact-config.yaml`. Mistakes (a bad regex, an unknown operator or
 entity, a misspelt key) fail when the config loads, naming the rule.
 
+## FastAPI and Starlette
+
+```python
+from typing import Annotated
+
+from fastapi import Depends, FastAPI
+from redacto import Session
+from redacto.integrations.fastapi import RedactoMiddleware, Rule, redacto_session
+
+app = FastAPI()
+app.add_middleware(
+    RedactoMiddleware,
+    rules=[Rule("/v1/chat/*", methods=["POST"], response=False, fields=["messages.*.content"])],
+    operators={"DEFAULT": {"type": "pseudonym"}},
+    key_env="REDACTO_KEY",  # the key lives in the environment, never in code
+)
+
+
+@app.post("/v1/chat/completions")
+async def chat(body: dict, session: Annotated[Session, Depends(redacto_session)]) -> dict:
+    return {"prompt_the_model_sees": body["messages"][-1]["content"]}
+```
+
+Requests and responses (JSON field-aware, or text) are redacted on matching routes; streamed text,
+NDJSON and server-sent events go line by line without holding the whole body. Requests that share an
+unguessable `X-Conversation-Id` share a session, so a chat keeps stable pseudonyms. Bodies over
+`max_body` (10 MiB) are refused with 413, never passed on unredacted. `@redact_response` redacts a
+single route's return value. A runnable proxy is in `examples/fastapi_llm_proxy/`.
+
 ## Install (development)
 
 ```sh

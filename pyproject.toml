@@ -40,6 +40,8 @@ dev = [
     "blake3",
     "jsonschema",
     "types-jsonschema",
+    "fastapi>=0.110",
+    "httpx",
 ]
 
 [tool.maturin]

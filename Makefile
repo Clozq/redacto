@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python bench-smoke
+.PHONY: check rust python integrations bench-smoke
 
 check: rust python
 
@@ -15,6 +15,11 @@ python:
 	uv run --no-sync ruff format --check .
 	uv run --no-sync mypy
 	uv run --no-sync pytest -q
+
+# Framework version matrix (F06 T5): the oldest supported FastAPI on top of the dev environment.
+# `make python` already runs the same tests on the newest (locked) versions.
+integrations:
+	uv run --no-sync --with 'fastapi==0.110.*' --with 'httpx<0.28' pytest -q tests/python/test_fastapi.py
 
 # Release-build throughput smoke test (F02 target: >= 200 MB/s single thread).
 bench-smoke:

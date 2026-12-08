@@ -103,8 +103,15 @@ class Redactor:
 
     def session(self) -> Session:
         """A new session with this redactor's key and token style (to share across calls)."""
+        return self._session(None)
+
+    def _session(self, key: bytes | str | None) -> Session:
         token_format, hash_length = self._engine.token_style()
-        return Session(self._key, hash_length=hash_length, token_format=token_format)
+        return Session(
+            key if key is not None else self._key,
+            hash_length=hash_length,
+            token_format=token_format,
+        )
 
     def analyze(
         self,
@@ -160,12 +167,7 @@ class Redactor:
         stacklevel: int,
     ) -> RedactResult:
         if session is None:
-            token_format, hash_length = self._engine.token_style()
-            session = Session(
-                key if key is not None else self._key,
-                hash_length=hash_length,
-                token_format=token_format,
-            )
+            session = self._session(key)
         elif key is not None:
             raise ValueError("pass either key or session, not both (the session already has a key)")
         ops_json = None
