@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/redacto-core", "bindings/python"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+
+# Small build folders on small disks: no full debug info in dev and test builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"

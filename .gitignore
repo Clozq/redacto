@@ -1,0 +1,12 @@
+/target/
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.dylib
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+.DS_Store

@@ -1,0 +1,11 @@
+{"fn": "char_offset", "input": {"text": "hello", "byte": 0}, "expected": 0}
+{"fn": "char_offset", "input": {"text": "hello", "byte": 3}, "expected": 3}
+{"fn": "char_offset", "input": {"text": "hello", "byte": 5}, "expected": 5}
+{"fn": "char_offset", "input": {"text": "héllo", "byte": 3}, "expected": 2}
+{"fn": "char_offset", "input": {"text": "héllo", "byte": 2}, "expected": 1}
+{"fn": "char_offset", "input": {"text": "a😀b", "byte": 5}, "expected": 2}
+{"fn": "char_offset", "input": {"text": "a😀b", "byte": 3}, "expected": 1}
+{"fn": "char_offset", "input": {"text": "日本語", "byte": 6}, "expected": 2}
+{"fn": "char_offset", "input": {"text": "日本語", "byte": 99}, "expected": 3}
+{"fn": "char_offset", "input": {"text": "", "byte": 0}, "expected": 0}
+{"fn": "char_offset", "input": {"text": "", "byte": 4}, "expected": 0}

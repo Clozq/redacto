@@ -1,0 +1,3 @@
+__version__: str
+
+def char_offset(text: str, byte_index: int) -> int: ...
