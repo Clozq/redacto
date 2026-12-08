@@ -86,6 +86,30 @@ unguessable `X-Conversation-Id` share a session, so a chat keeps stable pseudony
 `max_body` (10 MiB) are refused with 413, never passed on unredacted. `@redact_response` redacts a
 single route's return value. A runnable proxy is in `examples/fastapi_llm_proxy/`.
 
+## Django and Django REST Framework
+
+```python
+INSTALLED_APPS = [..., "rest_framework", "redacto.integrations.django"]
+MIDDLEWARE = [..., "redacto.integrations.django.RedactoMiddleware"]
+REDACTO = {
+    "OPERATORS": {"DEFAULT": {"type": "pseudonym"}},
+    "KEY_ENV": "REDACTO_KEY",
+    "RULES": [{"path": "/api/support/*", "methods": ["POST"], "response": False}],
+    "UNMASK_PERMISSION": "rest_framework.permissions.IsAdminUser",
+}
+
+
+class CustomerSerializer(RedactingSerializerMixin, serializers.ModelSerializer):
+    class Meta:
+        model = Customer
+        fields = ["id", "name", "email"]
+        redact_fields = {"name": "PERSON", "email": None}  # output only; staff see raw values
+```
+
+Also `RedactedCharField`, `RedactedEmailField`, `RedactingJSONRenderer` (every string in a
+response) and a `LOGGING` filter (`redacto.integrations.django.RedactingFilter`). `manage.py check`
+reports a missing key or a bad config. A runnable project is in `examples/drf_project/`.
+
 ## Install (development)
 
 ```sh

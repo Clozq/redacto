@@ -16,10 +16,11 @@ python:
 	uv run --no-sync mypy
 	uv run --no-sync pytest -q
 
-# Framework version matrix (F06 T5): the oldest supported FastAPI on top of the dev environment.
-# `make python` already runs the same tests on the newest (locked) versions.
+# Framework version matrix (F06/F07 T5): the oldest supported FastAPI, Django and DRF on top of
+# the dev environment. `make python` already runs the same tests on the newest (locked) versions.
 integrations:
 	uv run --no-sync --with 'fastapi==0.110.*' --with 'httpx<0.28' pytest -q tests/python/test_fastapi.py
+	uv run --no-sync --with 'django==4.2.*' --with 'djangorestframework==3.15.*' pytest -q tests/python/test_django.py
 
 # Release-build throughput smoke test (F02 target: >= 200 MB/s single thread).
 bench-smoke:

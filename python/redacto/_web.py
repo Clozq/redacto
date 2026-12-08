@@ -1,15 +1,21 @@
 """Framework-free pieces the web and logging integrations share: key settling, JSON walking with
-field paths, and a line-by-line streaming redactor."""
+field paths, a line-by-line streaming redactor, routing rules and body kinds."""
 
+import codecs
+import fnmatch
+import json
 import os
+import re
 import warnings
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from redacto._redactor import Redactor
 from redacto._session import NoKeyWarning, _key_for_process
 
 Scrub = Callable[[str], str]
+Operators = Mapping[str, Mapping[str, Any]]
 
 
 def key_from_env(key_env: str | None) -> str | None:
@@ -61,10 +67,11 @@ def parse_fields(fields: Sequence[str] | None) -> list[Path] | None:
 
 
 def _all_strings(value: Any, scrub: Scrub) -> Any:
-    """Every string value, at any depth (an explicit stack: deep input never fails open)."""
+    """Every string value, at any depth (an explicit stack: deep input never fails open).
+    Tuples come back as lists, as JSON would have them."""
     if isinstance(value, str):
         return scrub(value)
-    if not isinstance(value, dict | list):
+    if not isinstance(value, dict | list | tuple):
         return value
     root: dict[Any, Any] | list[Any] = dict(value) if isinstance(value, dict) else list(value)
     stack = [root]
@@ -75,7 +82,7 @@ def _all_strings(value: Any, scrub: Scrub) -> Any:
             v = node[k]
             if isinstance(v, str):
                 node[k] = scrub(v)
-            elif isinstance(v, dict | list):
+            elif isinstance(v, dict | list | tuple):
                 copy: dict[Any, Any] | list[Any] = dict(v) if isinstance(v, dict) else list(v)
                 node[k] = copy
                 stack.append(copy)
@@ -149,3 +156,154 @@ class LineStreamer:
         rest = bytes(self._held)
         self._held.clear()
         return self._scrub(rest) if rest else b""
+
+
+# --- routing rules and body kinds (shared by the web integrations) --------------------------
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Which routes to redact and how. `path` is a glob on the URL path (`/v1/*`, `*`);
+    `methods` None means all. `fields` are dotted JSON paths (`messages.*.content`, `*` for any
+    key or item); None means every string value. `operators` replace the middleware's.
+    Shared by the FastAPI and Django integrations."""
+
+    path: str = "*"
+    methods: Sequence[str] | None = None
+    request: bool = True
+    response: bool = True
+    fields: Sequence[str] | None = None
+    operators: Operators | None = None
+    _paths: list[Path] | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if isinstance(self.methods, str):
+            raise TypeError("methods must be a list such as ['POST'], not a string")
+        if self.methods is not None:
+            object.__setattr__(self, "methods", tuple(m.upper() for m in self.methods))
+        object.__setattr__(self, "_paths", parse_fields(self.fields))
+
+    def matches(self, path: str, method: str) -> bool:
+        return fnmatch.fnmatchcase(path, self.path) and (
+            self.methods is None or method in self.methods
+        )
+
+
+_JSON, _NDJSON, _SSE, _TEXT = "json", "ndjson", "sse", "text"
+_LINES = re.compile(r"[^\n]*\n|[^\n]+")
+
+
+def _header(headers: Iterable[tuple[bytes, bytes]], name: bytes) -> str | None:
+    for k, v in headers:
+        if k.lower() == name:
+            return v.decode("latin-1")
+    return None
+
+
+def _kind(content_type: str | None) -> tuple[str | None, str]:
+    """(body kind or None for "leave alone", charset)."""
+    if not content_type:
+        return None, "utf-8"
+    media, _, params = content_type.partition(";")
+    media = media.strip().lower()
+    charset = "utf-8"
+    for param in params.split(";"):
+        name, _, value = param.partition("=")
+        if name.strip().lower() == "charset" and value.strip():
+            charset = value.strip().strip('"')
+    if media == "text/event-stream":
+        return _SSE, charset
+    if media in ("application/x-ndjson", "application/jsonl", "application/x-jsonlines"):
+        return _NDJSON, charset
+    if media == "application/json" or (
+        media.startswith("application/") and media.endswith("+json")
+    ):
+        return _JSON, charset
+    if media.startswith("text/"):
+        return _TEXT, charset
+    return None, charset
+
+
+def _codec(charset: str) -> str:
+    """The charset's codec if it is a text encoding (not base64, rot13, ...), else UTF-8."""
+    try:
+        name = codecs.lookup(charset).name
+        "a".encode(name).decode(name)
+    except (LookupError, ValueError):
+        return "utf-8"
+    return name
+
+
+def _compressed(headers: Iterable[tuple[bytes, bytes]]) -> bool:
+    encoding = _header(headers, b"content-encoding")
+    return bool(encoding) and encoding.strip().lower() != "identity"  # type: ignore[union-attr]
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _json_scrub(scrub: Scrub, paths: list[Path] | None) -> Callable[[str], str]:
+    """Scrub one JSON document (field-aware); invalid JSON is scrubbed as text."""
+
+    def run(text: str) -> str:
+        try:
+            return _dump(redact_json(json.loads(text), scrub, paths))
+        except (ValueError, RecursionError):
+            return scrub(text)  # invalid or too deep to parse: redact it as text
+
+    return run
+
+
+def _lines_scrub(scrub: Scrub, paths: list[Path] | None, kind: str) -> Callable[[str], str]:
+    """Scrub complete lines. NDJSON lines and SSE `data:` lines holding JSON are redacted
+    field-aware, one by one; runs of other lines go to `scrub` together (one call)."""
+    if kind not in (_NDJSON, _SSE):
+        return scrub
+    one = _json_scrub(scrub, paths)
+
+    def as_json(line: str) -> str | None:
+        body = line.rstrip("\r\n")
+        if kind == _NDJSON:
+            return one(body) + line[len(body) :] if body.strip() else None
+        if body.startswith("data:"):
+            payload = body[5:].lstrip(" ")
+            if payload.startswith(("{", "[")):
+                return "data: " + one(payload) + line[len(body) :]
+        return None
+
+    def run(text: str) -> str:
+        out: list[str] = []
+        plain: list[str] = []
+        for line in _LINES.findall(text):  # only \n ends a line (not U+2028 and friends)
+            done = as_json(line)
+            if done is None:
+                plain.append(line)
+                continue
+            if plain:
+                out.append(scrub("".join(plain)))
+                plain.clear()
+            out.append(done)
+        if plain:
+            out.append(scrub("".join(plain)))
+        return "".join(out)
+
+    return run
+
+
+def _whole_scrub(scrub: Scrub, paths: list[Path] | None, kind: str) -> Callable[[str], str]:
+    if kind == _JSON:
+        return _json_scrub(scrub, paths)
+    return _lines_scrub(scrub, paths, kind)
+
+
+def _encode(scrubber: Callable[[str], str], charset: str) -> Callable[[bytes], bytes]:
+    codec = _codec(charset)
+    return lambda data: scrubber(data.decode(codec, "replace")).encode(codec, "replace")
+
+
+def pick_rule(rules: Sequence[Rule], exclude: Sequence[str], path: str, method: str) -> Rule | None:
+    """The first rule matching path and method, unless an `exclude` glob matches the path."""
+    if any(fnmatch.fnmatchcase(path, g) for g in exclude):
+        return None
+    return next((r for r in rules if r.matches(path, method)), None)

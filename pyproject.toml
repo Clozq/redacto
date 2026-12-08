@@ -42,6 +42,8 @@ dev = [
     "types-jsonschema",
     "fastapi>=0.110",
     "httpx",
+    "django>=4.2",
+    "djangorestframework>=3.15",
 ]
 
 [tool.maturin]
@@ -69,8 +71,8 @@ explicit_package_bases = true
 strict = true
 
 [[tool.mypy.overrides]]
-# Integration modules bind optional frameworks at import time; their own cards type them.
-module = ["redacto.integrations.*"]
+# Integration modules bind optional frameworks at import time; Django and DRF ship no types.
+module = ["redacto.integrations.*", "test_django"]
 disable_error_code = ["import-not-found", "import-untyped"]
 
 [tool.pytest.ini_options]

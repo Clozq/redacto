@@ -2770,6 +2770,9 @@ yaml = [
 [package.dev-dependencies]
 dev = [
     { name = "blake3" },
+    { name = "django", version = "5.2.20", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "django", version = "6.1.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "djangorestframework" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "jsonschema" },
@@ -2799,6 +2802,8 @@ provides-extras = ["django", "drf", "fastapi", "langchain", "llamaindex", "panda
 [package.metadata.requires-dev]
 dev = [
     { name = "blake3" },
+    { name = "django", specifier = ">=4.2" },
+    { name = "djangorestframework", specifier = ">=3.15" },
     { name = "fastapi", specifier = ">=0.110" },
     { name = "httpx" },
     { name = "jsonschema" },
