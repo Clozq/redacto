@@ -1,0 +1,4 @@
+{"fn": "analyze", "input": {"text": "Ünïcödé 😀 jane@example.com 😀 4111111111111111"}, "expected": [["EMAIL_ADDRESS", 10, 26, 1.0], ["CREDIT_CARD", 29, 45, 1.0]]}
+{"fn": "analyze", "input": {"text": "user jane@example.com from 203.0.113.9", "entities": ["IP_ADDRESS"]}, "expected": [["IP_ADDRESS", 27, 38, 0.95]]}
+{"fn": "analyze", "input": {"text": "212-555-0123 jane@example.com", "score_threshold": 0.9}, "expected": [["EMAIL_ADDRESS", 13, 29, 1.0]]}
+{"fn": "analyze", "input": {"text": ""}, "expected": []}

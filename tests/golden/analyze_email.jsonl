@@ -1,0 +1,5 @@
+{"fn": "analyze", "input": {"text": "contact jane.doe@example.com today"}, "expected": [["EMAIL_ADDRESS", 8, 28, 1.0]]}
+{"fn": "analyze", "input": {"text": "Mail: ADMIN+ops@mail.example.org."}, "expected": [["EMAIL_ADDRESS", 6, 32, 1.0]]}
+{"fn": "analyze", "input": {"text": "..lead.dots@example.net"}, "expected": [["EMAIL_ADDRESS", 2, 23, 1.0]]}
+{"fn": "analyze", "input": {"text": "mailto:help@example.com"}, "expected": [["EMAIL_ADDRESS", 7, 23, 1.0]]}
+{"fn": "analyze", "input": {"text": "not emails: user@localhost, a@b.c, @example.com"}, "expected": []}

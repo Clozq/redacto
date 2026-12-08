@@ -1,6 +1,6 @@
 //! Runs every case in `tests/golden/*.jsonl` against the core.
 
-use redacto_core::char_offset;
+use redacto_core::{char_offset, char_offsets, AnalyzeOptions, Analyzer};
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -42,6 +42,7 @@ fn all_cases() -> Vec<(String, Case)> {
 
 #[test]
 fn golden() {
+    let analyzer = Analyzer::builtin();
     let mut failures = Vec::new();
     let mut count = 0;
     for (at, case) in all_cases() {
@@ -52,6 +53,7 @@ fn golden() {
                 let byte = case.input["byte"].as_u64().expect("input.byte is a number");
                 serde_json::json!(char_offset(text, byte as usize))
             }
+            "analyze" => analyze(&analyzer, &case.input),
             other => panic!("{at}: no runner for fn {other:?}"),
         };
         if got != case.expected {
@@ -60,4 +62,32 @@ fn golden() {
     }
     assert!(count > 0, "no golden cases found");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Findings as `[entity, start, end, score]` with character offsets (the Python contract).
+fn analyze(analyzer: &Analyzer, input: &serde_json::Value) -> serde_json::Value {
+    let text = input["text"].as_str().expect("input.text is a string");
+    let options = AnalyzeOptions {
+        entities: input.get("entities").map(|e| {
+            e.as_array()
+                .expect("entities is a list")
+                .iter()
+                .map(|v| v.as_str().expect("entity is a string").to_string())
+                .collect()
+        }),
+        score_threshold: input
+            .get("score_threshold")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
+    };
+    let found = analyzer.analyze(text.as_bytes(), &options);
+    let bytes: Vec<usize> = found.iter().flat_map(|f| [f.start, f.end]).collect();
+    let chars = char_offsets(text, &bytes);
+    serde_json::Value::Array(
+        found
+            .iter()
+            .zip(chars.chunks(2))
+            .map(|(f, c)| serde_json::json!([&*f.entity, c[0], c[1], f.score]))
+            .collect(),
+    )
 }

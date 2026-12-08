@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python
+.PHONY: check rust python bench-smoke
 
 check: rust python
 
@@ -15,3 +15,7 @@ python:
 	uv run --no-sync ruff format --check .
 	uv run --no-sync mypy
 	uv run --no-sync pytest -q
+
+# Release-build throughput smoke test (F02 target: >= 200 MB/s single thread).
+bench-smoke:
+	cargo test --release -p redacto-core --test throughput -- --ignored --nocapture

@@ -1,0 +1,7 @@
+{"fn": "analyze", "input": {"text": "call +1 212-555-0123 now"}, "expected": [["PHONE_NUMBER", 5, 20, 0.75]]}
+{"fn": "analyze", "input": {"text": "office (212) 555-0199."}, "expected": [["PHONE_NUMBER", 7, 21, 0.75]]}
+{"fn": "analyze", "input": {"text": "uk +44 20 7946 0958"}, "expected": [["PHONE_NUMBER", 3, 19, 0.75]]}
+{"fn": "analyze", "input": {"text": "dots 212.555.0142 ok"}, "expected": [["PHONE_NUMBER", 5, 17, 0.75]]}
+{"fn": "analyze", "input": {"text": "order 2125550123 and 555-0123 at 12:30"}, "expected": []}
+{"fn": "analyze", "input": {"text": "+44 20 7946 0958 2026-12-08 10:20"}, "expected": [["PHONE_NUMBER", 0, 16, 0.75]]}
+{"fn": "analyze", "input": {"text": "+44 20 7946 0958 3 times"}, "expected": [["PHONE_NUMBER", 0, 16, 0.75]]}

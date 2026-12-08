@@ -1,0 +1,4 @@
+{"fn": "analyze", "input": {"text": "IBAN GB82 WEST 1234 5698 7654 32 please"}, "expected": [["IBAN_CODE", 5, 32, 1.0]]}
+{"fn": "analyze", "input": {"text": "DE89370400440532013000"}, "expected": [["IBAN_CODE", 0, 22, 1.0]]}
+{"fn": "analyze", "input": {"text": "GB82 WEST 1234 5698 7654 33 and ZZ12 3456 7890 1234"}, "expected": []}
+{"fn": "analyze", "input": {"text": "BE68 5390 0754 7034 DE89 3704 0044 0532 0130 00"}, "expected": [["IBAN_CODE", 0, 19, 1.0], ["IBAN_CODE", 20, 47, 1.0]]}

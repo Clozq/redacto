@@ -1,0 +1,2 @@
+{"fn": "analyze", "input": {"text": "SSN 987-65-4320 on file"}, "expected": [["US_SSN", 4, 15, 0.85]]}
+{"fn": "analyze", "input": {"text": "000-12-3456 666-12-3456 123-00-4567 123-45-0000 111-11-1111"}, "expected": []}

@@ -1,0 +1,5 @@
+{"fn": "analyze", "input": {"text": "from 203.0.113.42:8080"}, "expected": [["IP_ADDRESS", 5, 17, 0.95]]}
+{"fn": "analyze", "input": {"text": "v6 2001:db8::8a2e:370:7334 ok"}, "expected": [["IP_ADDRESS", 3, 26, 0.95]]}
+{"fn": "analyze", "input": {"text": "loopback ::1."}, "expected": [["IP_ADDRESS", 9, 12, 0.95]]}
+{"fn": "analyze", "input": {"text": "1.2.3.4.5 v10.0.0.1 999.1.1.1 12:30:45 00:1A:2B:3C:4D:5E std::vector"}, "expected": []}
+{"fn": "analyze", "input": {"text": "ip:2001:db8::1 and 2001:db8::5: refused"}, "expected": [["IP_ADDRESS", 3, 14, 0.95], ["IP_ADDRESS", 19, 30, 0.95]]}
