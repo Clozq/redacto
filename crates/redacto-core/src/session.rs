@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::pseudonym::{normalize, Key, TokenStyle};
+use crate::pseudonym::{normalize, Domain, Key, TokenStyle};
 use crate::synthetic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,7 +108,7 @@ impl Session {
         if let Some(s) = self.forward.get(&k) {
             return s.clone();
         }
-        let digest = self.key.digest(entity, &normalized, 0);
+        let digest = self.key.digest(Domain::Pseudonym, entity, &normalized, 0);
         let mut len = self.style.hash_length;
         let mut token = self.style.render(entity, &digest, len);
         while len < 64 && self.taken_by_other(&token, entity, &normalized) {
@@ -128,7 +128,9 @@ impl Session {
             return s.clone();
         }
         for counter in 0..SYNTHETIC_TRIES {
-            let digest = self.key.digest(entity, &normalized, counter);
+            let digest = self
+                .key
+                .digest(Domain::Synthetic, entity, &normalized, counter);
             match synthetic::generate(entity, original, &digest) {
                 None => break,
                 Some(fake) if !self.taken_by_other(&fake, entity, &normalized) => {

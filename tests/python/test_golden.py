@@ -1,9 +1,12 @@
+import logging
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 import redacto
-from golden import GOLDEN, all_cases
+from golden import GOLDEN, PYTHON_GOLDEN, all_cases
+from redacto.compat import presidio
+from redacto.integrations.logging import RedactingFilter
 
 # One runner per golden `fn`. A golden file with an unknown `fn` fails, as it does in Rust.
 RUNNERS: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -13,6 +16,10 @@ RUNNERS: dict[str, Callable[[dict[str, Any]], Any]] = {
         for r in redacto.analyze(i["text"], i.get("entities"), i.get("score_threshold", 0.0))
     ],
     "redact": lambda i: _redact(i),
+    "redactor_redact": lambda i: _redactor_redact(i),
+    "presidio_analyze": lambda i: _presidio_analyze(i),
+    "presidio_anonymize": lambda i: _presidio_anonymize(i),
+    "logging_filter": lambda i: _logging_filter(i),
     "analyze_config": lambda i: [
         [r.entity_type, r.start, r.end, r.score]
         for r in redacto.Redactor(i["config"]).analyze(
@@ -20,6 +27,43 @@ RUNNERS: dict[str, Callable[[dict[str, Any]], Any]] = {
         )
     ],
 }
+
+
+def _result(r: Any) -> dict[str, Any]:
+    return {
+        "text": r.text,
+        "items": [[x.start, x.end, x.entity_type, x.text, x.operator] for x in r.items],
+    }
+
+
+def _redactor_redact(i: dict[str, Any]) -> dict[str, Any]:
+    redactor = redacto.Redactor.from_config(i["config"], key=i["key"])
+    return _result(redactor.redact(i["text"], operators=i["operators"], session=redactor.session()))
+
+
+def _presidio_analyze(i: dict[str, Any]) -> list[list[Any]]:
+    found = presidio.AnalyzerEngine().analyze(
+        text=i["text"],
+        language="en",
+        entities=i.get("entities"),
+        score_threshold=i.get("score_threshold"),
+        allow_list=i.get("allow_list"),
+    )
+    return [[r.entity_type, r.start, r.end, r.score] for r in found]
+
+
+def _presidio_anonymize(i: dict[str, Any]) -> dict[str, Any]:
+    results = [presidio.RecognizerResult(*r) for r in i["results"]]
+    ops = {k: presidio.OperatorConfig(name, params) for k, (name, params) in i["operators"].items()}
+    return _result(presidio.AnonymizerEngine().anonymize(i["text"], results, ops))
+
+
+def _logging_filter(i: dict[str, Any]) -> dict[str, Any]:
+    record = logging.LogRecord("app", logging.INFO, __file__, 1, i["msg"], tuple(i["args"]), None)
+    for name, value in i["fields"].items():
+        setattr(record, name, value)
+    assert RedactingFilter(fields=list(i["fields"])).filter(record)
+    return {"msg": record.getMessage(), "fields": {k: getattr(record, k) for k in i["fields"]}}
 
 
 def _redact(i: dict[str, Any]) -> dict[str, Any]:
@@ -31,7 +75,7 @@ def _redact(i: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-CASES = all_cases()
+CASES = all_cases() + all_cases(PYTHON_GOLDEN)
 
 
 def test_golden_cases_exist() -> None:
@@ -59,6 +103,11 @@ def test_redact_goldens_match_their_independent_source() -> None:
     """`redact_cases.jsonl` equals what the independent (blake3-package) generator computes."""
     committed = (GOLDEN / "redact_cases.jsonl").read_text(encoding="utf-8")
     assert committed == _load_tool("make_redact").render()
+
+
+def test_python_goldens_match_their_source() -> None:
+    committed = (PYTHON_GOLDEN / "api_cases.jsonl").read_text(encoding="utf-8")
+    assert committed == _load_tool("make_python").render(), "regenerate python/api_cases.jsonl"
 
 
 def test_rules_goldens_match_their_source() -> None:

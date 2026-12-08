@@ -78,9 +78,11 @@ def normalize(entity: str, value: str) -> str:
     return " ".join(value.split()).lower()
 
 
-def digest(secret: str, entity: str, normalized: str) -> bytes:
+def digest(secret: str, entity: str, normalized: str, domain: str = "") -> bytes:
+    """Pseudonyms: no domain. The hash operator prefixes `hash` + NUL (synthetic: `synthetic`)."""
     key = blake3.blake3(secret.encode(), derive_key_context=CONTEXT).digest()
-    data = entity.encode() + b"\0" + normalized.encode()
+    prefix = domain.encode() + b"\0" if domain else b""
+    data = prefix + entity.encode() + b"\0" + normalized.encode()
     return blake3.blake3(data, key=key).digest()
 
 
@@ -100,7 +102,7 @@ def replacement(op: dict[str, Any], entity: str, value: str, secret: str, hash_l
             return value[: len(value) - n] + char * n
         return char * n + value[n:]
     if kind == "hash":
-        return digest(secret, entity, normalize(entity, value)).hex()
+        return digest(secret, entity, normalize(entity, value), domain="hash").hex()
     if kind == "pseudonym":
         h = digest(secret, entity, normalize(entity, value)).hex().upper()
         return f"<{entity}_{h[:hash_length]}>"

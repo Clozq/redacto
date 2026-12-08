@@ -110,3 +110,14 @@ def test_bad_operators_and_arguments_raise() -> None:
 
 def test_default_is_presidio_style_replace() -> None:
     assert redacto.redact("jane@example.com").text == "<EMAIL_ADDRESS>"
+
+
+def test_hash_and_synthetic_never_share_hex_with_the_pseudonym() -> None:
+    value = "jane@example.com"
+    token = redacto.redact(value, operators={"DEFAULT": {"type": "pseudonym"}}, key=KEY).text
+    hexed = token.removeprefix("<EMAIL_ADDRESS_").removesuffix(">").lower()
+    hashed = redacto.redact(value, operators={"DEFAULT": {"type": "hash"}}, key=KEY).text
+    fake = redacto.redact(value, operators={"DEFAULT": {"type": "synthetic"}}, key=KEY).text
+    assert len(hexed) == 8
+    assert not hashed.startswith(hexed)
+    assert hexed not in fake

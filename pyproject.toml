@@ -61,8 +61,8 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM"]
 
 [tool.mypy]
-files = ["python", "tests/python"]
-mypy_path = "python:tests/python"
+files = ["python", "tests/python", "tests/typing"]
+mypy_path = "python:tests/python:tests/typing"
 explicit_package_bases = true
 strict = true
 

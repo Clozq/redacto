@@ -19,6 +19,7 @@ pub use detect::{AnalyzeOptions, Analyzer, Finding, ENTITIES};
 pub use offsets::{byte_offsets, char_offset, char_offsets};
 pub use operators::{redact, Item, Operator, Operators, Redacted};
 pub use pseudonym::{normalize, Key, TokenStyle, KEY_CONTEXT};
+pub use resolve::resolve_overlaps;
 pub use session::Session;
 
 /// The crate version; the Python package reports the same string.

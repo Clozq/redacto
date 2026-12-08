@@ -43,6 +43,18 @@ fn trimmed(hay: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     meaningful.then_some((s, e))
 }
 
+/// Resolve caller-supplied findings (byte spans in `hay`) under the same rules; earlier entries
+/// win exact ties. Spans that are empty or reach past `hay` are ignored.
+pub fn resolve_overlaps(hay: &[u8], findings: &[Finding]) -> Vec<Finding> {
+    let candidates = findings
+        .iter()
+        .filter(|f| f.start < f.end && f.end <= hay.len())
+        .cloned()
+        .zip(0..)
+        .collect();
+    resolve(candidates, hay)
+}
+
 pub(crate) fn resolve(mut candidates: Vec<(Finding, usize)>, hay: &[u8]) -> Vec<Finding> {
     // Start ascending, end descending, best rank first among identical spans: anything whose end
     // does not pass the furthest end so far is contained in an earlier candidate.

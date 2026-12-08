@@ -64,7 +64,7 @@ class Redactor:
     `base_dir` (default: the current directory; `from_config` uses the file's folder).
     """
 
-    __slots__ = ("_engine", "_key", "entities")
+    __slots__ = ("_engine", "_key", "detected_entities", "entities")
 
     def __init__(
         self,
@@ -81,6 +81,8 @@ class Redactor:
         self._key = None if key is None else _key_bytes(key)
         #: Entity types this redactor knows: detected ones, then those only caller spans carry.
         self.entities: tuple[str, ...] = tuple(self._engine.entities())
+        #: Entity types the detectors, rules and dictionaries find (caller spans aside).
+        self.detected_entities: tuple[str, ...] = tuple(self._engine.detected_entities())
 
     @classmethod
     def from_config(
@@ -136,6 +138,16 @@ class Redactor:
             text, operators, key, session, entities, score_threshold, extra_spans, stacklevel=4
         )
 
+    def _has_key(self) -> bool:
+        return self._key is not None
+
+    def _needs_key(self, operators: Mapping[str, Mapping[str, Any]] | None) -> bool:
+        """Do the config's or these operators include hash, pseudonym or synthetic?"""
+        if self._engine.operators_need_key():
+            return True
+        types = {dict(v).get("type") for v in (operators or {}).values()}
+        return bool(types & _KEYED_OPERATORS)
+
     def _redact(
         self,
         text: str,
@@ -157,13 +169,9 @@ class Redactor:
         elif key is not None:
             raise ValueError("pass either key or session, not both (the session already has a key)")
         ops_json = None
-        keyed = self._engine.operators_need_key()
         if operators is not None:
             ops_json = json.dumps({k: dict(v) for k, v in operators.items()})
-            keyed = keyed or any(
-                dict(v).get("type") in _KEYED_OPERATORS for v in operators.values()
-            )
-        if keyed:
+        if self._needs_key(operators):
             session._warn_if_unkeyed(stacklevel=stacklevel)
         new_text, items = self._engine.redact(
             text,

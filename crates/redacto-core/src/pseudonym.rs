@@ -1,8 +1,10 @@
 //! Keys, value normalization, pseudonym tokens and keyed hashes (D-06).
 //!
 //! Token = format(entity, first N hex of keyed_hash(key, entity ‖ NUL ‖ normalized value)),
-//! where key = derive_key(CONTEXT, caller key bytes). The formula is part of the public contract:
-//! the Python tests recompute it with an independent BLAKE3 implementation.
+//! where key = derive_key(CONTEXT, caller key bytes). The hash and synthetic operators prefix
+//! their input with a domain (`hash ‖ NUL`, `synthetic ‖ NUL`), so their output never shares hex
+//! with a pseudonym of the same value. The formula is part of the public contract: the Python
+//! tests recompute it with an independent BLAKE3 implementation.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -20,10 +22,21 @@ impl Key {
         Key(blake3::derive_key(KEY_CONTEXT, secret))
     }
 
-    /// Keyed BLAKE3 of `entity ‖ NUL ‖ normalized`, plus an optional retry counter (synthetic
-    /// values re-roll with it on a collision; counter 0 adds nothing).
-    pub(crate) fn digest(&self, entity: &str, normalized: &str, counter: u32) -> [u8; 32] {
+    /// Keyed BLAKE3 of `[domain ‖ NUL ‖] entity ‖ NUL ‖ normalized`, plus an optional retry
+    /// counter (synthetic values re-roll with it on a collision; counter 0 adds nothing).
+    pub(crate) fn digest(
+        &self,
+        domain: Domain,
+        entity: &str,
+        normalized: &str,
+        counter: u32,
+    ) -> [u8; 32] {
         let mut h = blake3::Hasher::new_keyed(&self.0);
+        let prefix = domain.prefix();
+        if !prefix.is_empty() {
+            h.update(prefix);
+            h.update(&[0]);
+        }
         h.update(entity.as_bytes());
         h.update(&[0]);
         h.update(normalized.as_bytes());
@@ -32,6 +45,25 @@ impl Key {
             h.update(&counter.to_le_bytes());
         }
         *h.finalize().as_bytes()
+    }
+}
+
+/// Which operator a digest is for; each gets unrelated output for the same value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Domain {
+    /// No prefix: pseudonym tokens predate domains and keep their formula.
+    Pseudonym,
+    Hash,
+    Synthetic,
+}
+
+impl Domain {
+    fn prefix(self) -> &'static [u8] {
+        match self {
+            Domain::Pseudonym => b"",
+            Domain::Hash => b"hash",
+            Domain::Synthetic => b"synthetic",
+        }
     }
 }
 
@@ -132,7 +164,18 @@ pub fn normalize(entity: &str, value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn operator_domains_never_share_output() {
+        let k = Key::derive(b"FAKE-domain-test");
+        let d = |domain| k.digest(domain, "EMAIL_ADDRESS", "jane@example.com", 0);
+        let (p, h, s) = (d(Domain::Pseudonym), d(Domain::Hash), d(Domain::Synthetic));
+        assert_ne!(p, h);
+        assert_ne!(p, s);
+        assert_ne!(h, s);
+    }
 
     #[test]
     fn debug_hides_key_bytes() {

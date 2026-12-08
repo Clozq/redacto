@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::detect::Finding;
-use crate::pseudonym::{lower_hex, normalize};
+use crate::pseudonym::{lower_hex, normalize, Domain};
 use crate::session::Session;
 
 /// What to do with one finding.
@@ -251,6 +251,7 @@ pub fn redact(
                 from_end,
             } => mask(value, *masking_char, *chars_to_mask, *from_end),
             Operator::Hash => lower_hex(&session.key().digest(
+                Domain::Hash,
                 &f.entity,
                 &normalize(&f.entity, value),
                 0,

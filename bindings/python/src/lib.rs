@@ -131,6 +131,35 @@ fn to_python_findings(text: &str, found: &[Finding]) -> Vec<PySpan> {
         .collect()
 }
 
+/// Resolve caller spans `(entity_type, start, end, score)` (characters) with redacto's overlap
+/// rules: contained spans dropped, partial overlaps trimmed to their uncovered parts.
+#[pyfunction]
+fn resolve(text: &Bound<'_, PyString>, spans: Vec<PySpan>) -> PyResult<Vec<PySpan>> {
+    let text = text_of(text)?;
+    let length = text.chars().count();
+    for (i, (_, start, end, _)) in spans.iter().enumerate() {
+        if start >= end || *end > length {
+            return Err(PyValueError::new_err(format!(
+                "analyzer_results[{i}]: need 0 <= start < end <= {length}"
+            )));
+        }
+    }
+    let chars: Vec<usize> = spans.iter().flat_map(|s| [s.1, s.2]).collect();
+    let bytes = redacto_core::byte_offsets(&text, &chars);
+    let findings: Vec<Finding> = spans
+        .iter()
+        .zip(bytes.chunks(2))
+        .map(|(s, b)| Finding {
+            entity: Arc::from(s.0.as_str()),
+            start: b[0],
+            end: b[1],
+            score: s.3,
+        })
+        .collect();
+    let out = redacto_core::resolve_overlaps(text.as_bytes(), &findings);
+    Ok(to_python_findings(&text, &out))
+}
+
 /// Surrogate bookkeeping: one value keeps one surrogate across calls; collisions are resolved.
 #[pyclass(frozen, name = "Session", module = "redacto._core")]
 struct PySession {
@@ -192,6 +221,16 @@ impl PyEngine {
     /// Entity types this engine knows (detected ones, then external ones).
     fn entities(&self) -> Vec<String> {
         self.inner.entities()
+    }
+
+    /// Entity types the analyzer itself can find (no external ones).
+    fn detected_entities(&self) -> Vec<String> {
+        self.inner
+            .analyzer
+            .entities()
+            .iter()
+            .map(|e| e.to_string())
+            .collect()
     }
 
     /// `(token_format, hash_length)` from the config.
@@ -304,5 +343,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEngine>()?;
     m.add_function(wrap_pyfunction!(char_offset, m)?)?;
     m.add_function(wrap_pyfunction!(entities, m)?)?;
+    m.add_function(wrap_pyfunction!(resolve, m)?)?;
     Ok(())
 }
