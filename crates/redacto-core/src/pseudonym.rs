@@ -110,19 +110,39 @@ impl TokenStyle {
     }
 
     pub(crate) fn render(&self, entity: &str, digest: &[u8; 32], hash_length: usize) -> String {
-        let hex = upper_hex(digest);
+        let n = hash_length.min(64);
+        let hex = upper_hex(&digest[..n.div_ceil(2)]);
+        let hex = &hex[..n];
+        if self.format == "<{entity}_{hash}>" {
+            let mut out = String::with_capacity(entity.len() + n + 3);
+            out.push('<');
+            out.push_str(entity);
+            out.push('_');
+            out.push_str(hex);
+            out.push('>');
+            return out;
+        }
         self.format
             .replace("{entity}", entity)
-            .replace("{hash}", &hex[..hash_length.min(64)])
+            .replace("{hash}", hex)
     }
 }
 
 pub(crate) fn upper_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02X}")).collect()
+    hex(bytes, b"0123456789ABCDEF")
 }
 
 pub(crate) fn lower_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    hex(bytes, b"0123456789abcdef")
+}
+
+fn hex(bytes: &[u8], digits: &[u8; 16]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(char::from(digits[usize::from(b >> 4)]));
+        out.push(char::from(digits[usize::from(b & 0xF)]));
+    }
+    out
 }
 
 /// The form of a value that pseudonyms and hashes are computed from, so variants of one value

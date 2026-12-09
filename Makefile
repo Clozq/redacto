@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python integrations bench-smoke bench-stream
+.PHONY: check rust python integrations bench-smoke bench-stream bench-batch
 
 check: rust python
 
@@ -21,6 +21,9 @@ python:
 integrations:
 	uv run --no-sync --with 'fastapi==0.110.*' --with 'httpx<0.28' pytest -q tests/python/test_fastapi.py
 	uv run --no-sync --with 'django==4.2.*' --with 'djangorestframework==3.15.*' pytest -q tests/python/test_django.py
+	uv run --no-sync --with 'polars==1.0.*' --with 'pandas==2.0.*' --with 'numpy<2' pytest -q tests/python/test_dataframes.py
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-sync --with 'langchain-core==0.3.0' pytest -q tests/python/test_langchain.py
+	PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 uv run --no-sync --with 'llama-index-core==0.11.0' pytest -q tests/python/test_llamaindex.py
 
 # Release-build throughput smoke test (F02 target: >= 200 MB/s single thread).
 bench-smoke:
@@ -31,3 +34,8 @@ bench-smoke:
 bench-stream:
 	uv run --no-sync maturin develop --uv --release --quiet
 	uv run --no-sync python bench/stream.py
+
+# Batch (F10): 100k short strings, redact_batch on 4 threads vs a Python loop (>= 3x, identical).
+bench-batch:
+	uv run --no-sync maturin develop --uv --release --quiet
+	uv run --no-sync python bench/batch.py

@@ -99,7 +99,9 @@ impl Session {
 
     /// Forget everything if the TTL has run out by now.
     pub(crate) fn expire(&mut self) {
-        self.expire_at(Instant::now());
+        if self.ttl.is_some() {
+            self.expire_at(Instant::now());
+        }
     }
 
     /// Test hook: make the vault's first entry `by` older, as if that much time had passed.
@@ -241,46 +243,67 @@ impl Session {
             .is_some_and(|o| o.entity != entity || o.normalized != normalized)
     }
 
-    fn remember(
-        &mut self,
-        kind: Kind,
-        entity: &str,
-        normalized: String,
-        original: &str,
-        surrogate: &str,
-    ) {
+    fn remember(&mut self, k: (Kind, String, String), original: &str, surrogate: &str) {
         self.restorer = None;
         self.since.get_or_insert_with(Instant::now);
-        self.reverse
-            .entry(surrogate.to_string())
-            .or_insert_with(|| Origin {
-                kind,
-                entity: entity.to_string(),
-                normalized: normalized.clone(),
-                original: original.to_string(),
-            });
-        self.forward.insert(
-            (kind, entity.to_string(), normalized),
-            surrogate.to_string(),
-        );
+        if !self.reverse.contains_key(surrogate) {
+            self.reverse.insert(
+                surrogate.to_string(),
+                Origin {
+                    kind: k.0,
+                    entity: k.1.clone(),
+                    normalized: k.2.clone(),
+                    original: original.to_string(),
+                },
+            );
+        }
+        self.forward.insert(k, surrogate.to_string());
     }
 
     /// The pseudonym token for `original`; lengthened by 2 hex digits while another value holds it.
     pub fn pseudonym(&mut self, entity: &str, original: &str) -> String {
         self.expire();
-        let normalized = normalize(entity, original);
-        let k = (Kind::Pseudonym, entity.to_string(), normalized.clone());
+        let k = (
+            Kind::Pseudonym,
+            entity.to_string(),
+            normalize(entity, original),
+        );
         if let Some(s) = self.forward.get(&k) {
             return s.clone();
         }
-        let digest = self.key.digest(Domain::Pseudonym, entity, &normalized, 0);
-        let mut len = self.style.hash_length;
-        let mut token = self.style.render(entity, &digest, len);
-        while len < 64 && self.taken_by_other(&token, entity, &normalized) {
-            len = (len + 2).min(64);
-            token = self.style.render(entity, &digest, len);
+        let digest = self.key.digest(Domain::Pseudonym, entity, &k.2, 0);
+        self.new_pseudonym(k, original, &digest)
+    }
+
+    /// `pseudonym` with the key-only work (normalized value and its digest) done by the caller.
+    pub(crate) fn pseudonym_prepared(
+        &mut self,
+        entity: &str,
+        original: &str,
+        normalized: String,
+        digest: &[u8; 32],
+    ) -> String {
+        self.expire();
+        let k = (Kind::Pseudonym, entity.to_string(), normalized);
+        if let Some(s) = self.forward.get(&k) {
+            return s.clone();
         }
-        self.remember(Kind::Pseudonym, entity, normalized, original, &token);
+        self.new_pseudonym(k, original, digest)
+    }
+
+    fn new_pseudonym(
+        &mut self,
+        k: (Kind, String, String),
+        original: &str,
+        digest: &[u8; 32],
+    ) -> String {
+        let mut len = self.style.hash_length;
+        let mut token = self.style.render(&k.1, digest, len);
+        while len < 64 && self.taken_by_other(&token, &k.1, &k.2) {
+            len = (len + 2).min(64);
+            token = self.style.render(&k.1, digest, len);
+        }
+        self.remember(k, original, &token);
         token
     }
 
@@ -288,19 +311,20 @@ impl Session {
     /// or every re-roll collides.
     pub fn synthetic(&mut self, entity: &str, original: &str) -> String {
         self.expire();
-        let normalized = normalize(entity, original);
-        let k = (Kind::Synthetic, entity.to_string(), normalized.clone());
+        let k = (
+            Kind::Synthetic,
+            entity.to_string(),
+            normalize(entity, original),
+        );
         if let Some(s) = self.forward.get(&k) {
             return s.clone();
         }
         for counter in 0..SYNTHETIC_TRIES {
-            let digest = self
-                .key
-                .digest(Domain::Synthetic, entity, &normalized, counter);
+            let digest = self.key.digest(Domain::Synthetic, entity, &k.2, counter);
             match synthetic::generate(entity, original, &digest) {
                 None => break,
-                Some(fake) if !self.taken_by_other(&fake, entity, &normalized) => {
-                    self.remember(Kind::Synthetic, entity, normalized, original, &fake);
+                Some(fake) if !self.taken_by_other(&fake, entity, &k.2) => {
+                    self.remember(k, original, &fake);
                     return fake;
                 }
                 Some(_) => {}

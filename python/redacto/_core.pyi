@@ -1,3 +1,5 @@
+from redacto.types import RedactResult
+
 __version__: str
 KEY_CONTEXT: str
 DEFAULT_BATCH: int
@@ -57,6 +59,16 @@ class Engine:
         score_threshold: float = 0.0,
         extra_spans: list[tuple[str, int, int, float]] | None = None,
     ) -> tuple[str, list[tuple[int, int, str, str, str]]]: ...
+    def redact_batch(
+        self,
+        texts: list[str],
+        session: Session,
+        operators_json: str | None = None,
+        entities: list[str] | None = None,
+        score_threshold: float = 0.0,
+        extra_spans: list[list[tuple[str, int, int, float]] | None] | None = None,
+        threads: int = 0,
+    ) -> list[RedactResult]: ...
 
 class Stream:
     peak: int

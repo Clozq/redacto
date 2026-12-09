@@ -488,24 +488,183 @@ impl PyEngine {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             redacto_core::redact(text_ref, &found, ops, &mut guard)
         });
-        let bytes: Vec<usize> = out.items.iter().flat_map(|i| [i.start, i.end]).collect();
-        let chars = redacto_core::char_offsets(&out.text, &bytes);
-        let items = out
-            .items
-            .iter()
-            .zip(chars.chunks(2))
-            .map(|(i, c)| {
-                (
-                    c[0],
-                    c[1],
-                    i.entity.to_string(),
-                    i.text.clone(),
-                    i.operator.to_string(),
-                )
-            })
-            .collect();
-        Ok((out.text, items))
+        Ok(python_result(out))
     }
+
+    /// `redact` over many texts with one session, in input order: detection runs in parallel on
+    /// at most `threads` threads (0: one per CPU, capped at 8) with the GIL released.
+    #[pyo3(signature = (texts, session, operators_json=None, entities=None, score_threshold=0.0, extra_spans=None, threads=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn redact_batch<'py>(
+        &self,
+        py: Python<'py>,
+        texts: Vec<Bound<'py, PyString>>,
+        session: &PySession,
+        operators_json: Option<&str>,
+        entities: Option<Vec<String>>,
+        score_threshold: f64,
+        extra_spans: Option<Vec<Option<Vec<PySpan>>>>,
+        threads: usize,
+    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let options = options(&self.inner, entities, score_threshold)?;
+        let overlaid;
+        let ops = match operators_json {
+            None => &self.inner.operators,
+            Some(j) => {
+                overlaid = overlay(&self.inner, j)?;
+                &overlaid
+            }
+        };
+        let owned: Vec<Cow<'_, str>> = texts.iter().map(text_of).collect::<PyResult<_>>()?;
+        let mut extras = Vec::new();
+        if let Some(spans) = extra_spans {
+            if spans.len() != owned.len() {
+                return Err(PyValueError::new_err(
+                    "extra_spans must have one entry (or None) per text",
+                ));
+            }
+            for (text, s) in owned.iter().zip(spans) {
+                extras.push(spans_of(&self.inner, text, s)?);
+            }
+        }
+        let refs: Vec<&str> = owned.iter().map(|t| t.as_ref()).collect();
+        let outs = py.detach(|| {
+            let found = self
+                .inner
+                .analyzer
+                .analyze_batch(&refs, &options, &extras, threads);
+            let redacted =
+                redacto_core::redact_batch(&refs, &found, ops, &mut session.lock(), threads);
+            redacted
+                .into_iter()
+                .map(|out| {
+                    let chars = char_positions(&out);
+                    (out, chars)
+                })
+                .collect::<Vec<_>>()
+        });
+        // The results are acyclic, so pause the cycle collector while making them: otherwise
+        // it sweeps every live object many times over a large batch.
+        let gc = py.import("gc")?;
+        let was_on = gc.call_method0("isenabled")?.is_truthy()?;
+        if was_on {
+            gc.call_method0("disable")?;
+        }
+        let built = Builders::new(py).and_then(|mut build| {
+            outs.into_iter()
+                .map(|(out, chars)| build.result(out, &chars))
+                .collect::<PyResult<Vec<_>>>()
+        });
+        if was_on {
+            gc.call_method0("enable")?;
+        }
+        built
+    }
+}
+
+/// Builds `redacto.types.RedactResult` / `OperatorResult` instances without running their
+/// Python `__init__`: `object.__new__` and each slot's own descriptor, so a batch pays no Python
+/// frame per item. The classes are frozen slots dataclasses with no `__post_init__` (a test
+/// keeps it so), so the instances equal constructed ones.
+struct Builders<'py> {
+    new: Bound<'py, PyAny>,
+    result_cls: Bound<'py, PyAny>,
+    item_cls: Bound<'py, PyAny>,
+    result_set: Vec<Bound<'py, PyAny>>,
+    item_set: Vec<Bound<'py, PyAny>>,
+    names: std::collections::HashMap<String, Bound<'py, PyString>>,
+}
+
+impl<'py> Builders<'py> {
+    fn new(py: Python<'py>) -> PyResult<Self> {
+        let types = py.import("redacto.types")?;
+        let result_cls = types.getattr("RedactResult")?;
+        let item_cls = types.getattr("OperatorResult")?;
+        let setters =
+            |cls: &Bound<'py, PyAny>, fields: &[&str]| -> PyResult<Vec<Bound<'py, PyAny>>> {
+                let own = cls.getattr("__dict__")?;
+                fields
+                    .iter()
+                    .map(|f| own.get_item(*f)?.getattr("__set__"))
+                    .collect()
+            };
+        Ok(Builders {
+            new: py
+                .import("builtins")?
+                .getattr("object")?
+                .getattr("__new__")?,
+            result_set: setters(&result_cls, &["text", "items"])?,
+            item_set: setters(
+                &item_cls,
+                &["start", "end", "entity_type", "text", "operator"],
+            )?,
+            result_cls,
+            item_cls,
+            names: std::collections::HashMap::new(),
+        })
+    }
+
+    fn name(&mut self, s: &str) -> Bound<'py, PyString> {
+        let py = self.new.py();
+        self.names
+            .entry(s.to_string())
+            .or_insert_with(|| PyString::new(py, s))
+            .clone()
+    }
+
+    fn result(
+        &mut self,
+        out: redacto_core::Redacted,
+        chars: &[usize],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = self.new.py();
+        let mut items = Vec::with_capacity(out.items.len());
+        for (i, c) in out.items.iter().zip(chars.chunks(2)) {
+            let obj = self.new.call1((&self.item_cls,))?;
+            let entity = self.name(&i.entity);
+            let operator = self.name(i.operator);
+            self.item_set[0].call1((&obj, c[0]))?;
+            self.item_set[1].call1((&obj, c[1]))?;
+            self.item_set[2].call1((&obj, entity))?;
+            self.item_set[3].call1((&obj, &i.text))?;
+            self.item_set[4].call1((&obj, operator))?;
+            items.push(obj);
+        }
+        let obj = self.new.call1((&self.result_cls,))?;
+        self.result_set[0].call1((&obj, out.text))?;
+        self.result_set[1].call1((&obj, pyo3::types::PyList::new(py, items)?))?;
+        Ok(obj)
+    }
+}
+
+/// Character offsets of every item's start and end in the new text.
+fn char_positions(out: &redacto_core::Redacted) -> Vec<usize> {
+    let bytes: Vec<usize> = out.items.iter().flat_map(|i| [i.start, i.end]).collect();
+    redacto_core::char_offsets(&out.text, &bytes)
+}
+
+/// A core result as `(new_text, items)` with character offsets.
+fn python_result(out: redacto_core::Redacted) -> (String, Vec<PyItem>) {
+    let chars = char_positions(&out);
+    python_items(out, &chars)
+}
+
+fn python_items(out: redacto_core::Redacted, chars: &[usize]) -> (String, Vec<PyItem>) {
+    let items = out
+        .items
+        .iter()
+        .zip(chars.chunks(2))
+        .map(|(i, c)| {
+            (
+                c[0],
+                c[1],
+                i.entity.to_string(),
+                i.text.clone(),
+                i.operator.to_string(),
+            )
+        })
+        .collect();
+    (out.text, items)
 }
 
 /// The engine's operators with `operators_json` laid over them, checked against its entities.

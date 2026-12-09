@@ -102,6 +102,27 @@ an expiry, and `session.import_vault(blob, key)` it back. A wrong key or damaged
 `Session(..., ttl=3600)` wipes it an hour after its first entry (checked when the session is next
 used).
 
+## Batches, dataframes and AI frameworks
+
+`redact_batch(texts)` redacts many texts at once: detection runs in parallel (up to 8 threads, GIL
+released) and one session covers the batch, so the results equal a loop over `redact` with that
+session. On 100k short strings it is about 4x faster than the loop on 4 threads.
+
+```python
+results = redacto.redact_batch(["mail jane@example.com", "card 4111 1111 1111 1111"])
+```
+
+| Extra | Helper |
+|---|---|
+| `redacto[polars]` | `integrations.polars.redact_series(s)`, `redact_expr("col")` for `with_columns` (nulls, name and length kept) |
+| `redacto[pandas]` | `integrations.pandas.redact_series(s)` (index, name and missing values kept) |
+| `redacto[langchain]` | `RedactingTransformer` for documents; `reversible()` gives `.redact` and `.restore` runnables for `pair.redact \| prompt \| llm \| StrOutputParser() \| pair.restore` |
+| `redacto[llamaindex]` | `RedactingPostprocessor` for `node_postprocessors=[...]` |
+| none | `integrations.ner.spacy_spans(doc)` and `gliner_spans(predictions)` turn your own NER output into `extra_spans` |
+
+redacto ships no NER model: names and addresses come from your dictionaries or from the model you
+already run, through the adapters above.
+
 ## FastAPI and Starlette
 
 ```python

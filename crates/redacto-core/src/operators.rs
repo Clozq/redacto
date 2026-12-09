@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::detect::Finding;
-use crate::pseudonym::{lower_hex, normalize, Domain};
+use crate::pseudonym::{lower_hex, normalize, Domain, Key};
 use crate::session::Session;
 
 /// What to do with one finding.
@@ -230,35 +230,123 @@ pub fn redact(
     ops: &Operators,
     session: &mut Session,
 ) -> Redacted {
-    let mut out = String::with_capacity(text.len());
-    let mut items = Vec::with_capacity(findings.len());
+    redact_with(text, findings, ops, session, &[])
+}
+
+/// Key-only work for one finding, done ahead (in parallel) by `redact_batch`.
+enum Prepared {
+    None,
+    /// A pseudonym's normalized value and digest.
+    Pseudonym(String, [u8; 32]),
+    /// A hash operator's final text.
+    Hash(String),
+}
+
+/// The value spans `redact` replaces, in order (finding index, start, end).
+fn value_spans<'a>(
+    text: &'a str,
+    findings: &'a [Finding],
+) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
     let mut last = 0;
-    for f in findings {
+    findings.iter().enumerate().filter_map(move |(j, f)| {
         let start = floor_boundary(text, f.start).max(last);
         let end = ceil_boundary(text, f.end);
         if end <= start {
-            continue;
+            return None;
         }
+        last = end;
+        Some((j, start, end))
+    })
+}
+
+fn prepare(text: &str, findings: &[Finding], ops: &Operators, key: &Key) -> Vec<Prepared> {
+    let mut out: Vec<Prepared> = findings.iter().map(|_| Prepared::None).collect();
+    for (j, start, end) in value_spans(text, findings) {
+        let f = &findings[j];
         let value = &text[start..end];
-        let op = ops.for_entity(&f.entity);
-        let new = match op {
-            Operator::Replace { new_value: Some(v) } => v.clone(),
-            Operator::Replace { new_value: None } => format!("<{}>", f.entity),
-            Operator::Redact => String::new(),
-            Operator::Mask {
-                masking_char,
-                chars_to_mask,
-                from_end,
-            } => mask(value, *masking_char, *chars_to_mask, *from_end),
-            Operator::Hash => lower_hex(&session.key().digest(
+        out[j] = match ops.for_entity(&f.entity) {
+            Operator::Pseudonym => {
+                let normalized = normalize(&f.entity, value);
+                let digest = key.digest(Domain::Pseudonym, &f.entity, &normalized, 0);
+                Prepared::Pseudonym(normalized, digest)
+            }
+            Operator::Hash => Prepared::Hash(lower_hex(&key.digest(
                 Domain::Hash,
                 &f.entity,
                 &normalize(&f.entity, value),
                 0,
-            )),
-            Operator::Pseudonym => session.pseudonym(&f.entity, value),
-            Operator::Synthetic => session.synthetic(&f.entity, value),
-            Operator::Keep => value.to_string(),
+            ))),
+            _ => Prepared::None,
+        };
+    }
+    out
+}
+
+/// `redact` over many texts with one session, in order: the same results as calling `redact`
+/// on each. The key-only work (normalizing, hashing) runs on up to `threads` threads; only the
+/// session's bookkeeping runs in sequence.
+pub fn redact_batch(
+    texts: &[&str],
+    found: &[Vec<Finding>],
+    ops: &Operators,
+    session: &mut Session,
+    threads: usize,
+) -> Vec<Redacted> {
+    use rayon::prelude::*;
+    let key = session.key().clone();
+    let one = |(text, f): (&&str, &Vec<Finding>)| prepare(text, f, ops, &key);
+    let prepared: Vec<Vec<Prepared>> = match crate::detect::pool(threads) {
+        Some(pool) if texts.len() > 1 => {
+            pool.install(|| texts.par_iter().zip(found.par_iter()).map(one).collect())
+        }
+        _ => texts.iter().zip(found).map(one).collect(),
+    };
+    texts
+        .iter()
+        .zip(found)
+        .zip(&prepared)
+        .map(|((text, f), p)| redact_with(text, f, ops, session, p))
+        .collect()
+}
+
+fn redact_with(
+    text: &str,
+    findings: &[Finding],
+    ops: &Operators,
+    session: &mut Session,
+    prepared: &[Prepared],
+) -> Redacted {
+    let mut out = String::with_capacity(text.len());
+    let mut items = Vec::with_capacity(findings.len());
+    let mut last = 0;
+    for (j, start, end) in value_spans(text, findings) {
+        let f = &findings[j];
+        let value = &text[start..end];
+        let op = ops.for_entity(&f.entity);
+        let new = match (op, prepared.get(j)) {
+            (Operator::Pseudonym, Some(Prepared::Pseudonym(n, d))) => {
+                session.pseudonym_prepared(&f.entity, value, n.clone(), d)
+            }
+            (Operator::Hash, Some(Prepared::Hash(h))) => h.clone(),
+            _ => match op {
+                Operator::Replace { new_value: Some(v) } => v.clone(),
+                Operator::Replace { new_value: None } => format!("<{}>", f.entity),
+                Operator::Redact => String::new(),
+                Operator::Mask {
+                    masking_char,
+                    chars_to_mask,
+                    from_end,
+                } => mask(value, *masking_char, *chars_to_mask, *from_end),
+                Operator::Hash => lower_hex(&session.key().digest(
+                    Domain::Hash,
+                    &f.entity,
+                    &normalize(&f.entity, value),
+                    0,
+                )),
+                Operator::Pseudonym => session.pseudonym(&f.entity, value),
+                Operator::Synthetic => session.synthetic(&f.entity, value),
+                Operator::Keep => value.to_string(),
+            },
         };
         out.push_str(&text[last..start]);
         let at = out.len();

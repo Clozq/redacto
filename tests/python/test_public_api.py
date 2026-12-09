@@ -26,6 +26,8 @@ COVERED = {
     "redacto.Redactor.redact_stream": "redactor_redact",
     "redacto.Redactor.redact_file": "redactor_redact",
     "redacto.redact_stream": "redact",
+    "redacto.redact_batch": "redact",
+    "redacto.Redactor.redact_batch": "redactor_redact",
     "redacto.redact_file": "redact",
     "presidio.AnalyzerEngine.analyze": "presidio_analyze",
     "presidio.AnalyzerEngine.get_supported_entities": "presidio_analyze",

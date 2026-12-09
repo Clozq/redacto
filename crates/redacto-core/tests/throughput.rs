@@ -109,3 +109,24 @@ fn restore_throughput() {
         "restore {mbps:.0} MB/s is under the 200 MB/s target"
     );
 }
+
+#[test]
+#[ignore = "diagnostic: batch scaling; run with make bench-smoke"]
+fn batch_scaling() {
+    let msg = "Hi team, customer {i} wrote in about order {i}. Email jane{i}@example.com or call +1 212-555-0100; card 4111 1111 1111 1111 was declined. Please follow up.";
+    let texts: Vec<String> = (0..100_000)
+        .map(|i| msg.replace("{i}", &i.to_string()))
+        .collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let analyzer = Analyzer::builtin();
+    let options = AnalyzeOptions::default();
+    for threads in [1, 2, 4, 8] {
+        let start = Instant::now();
+        let out = analyzer.analyze_batch(&refs, &options, &[], threads);
+        println!(
+            "batch {threads} threads: {:.3}s ({} texts)",
+            start.elapsed().as_secs_f64(),
+            out.len()
+        );
+    }
+}

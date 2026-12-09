@@ -76,6 +76,8 @@ def _redactor_redact(i: dict[str, Any]) -> dict[str, Any]:
         io.BytesIO(i["text"].encode()), out, operators=i["operators"], session=redactor.session()
     )
     assert out.getvalue().decode() == result["text"]
+    batch = redactor.redact_batch([i["text"]], operators=i["operators"], session=redactor.session())
+    assert [b.text for b in batch] == [result["text"]]
     return result
 
 
@@ -115,6 +117,8 @@ def _redact(i: dict[str, Any]) -> dict[str, Any]:
     out = io.BytesIO()
     redacto.redact_file(io.BytesIO(i["text"].encode()), out, operators=ops, session=session())
     assert out.getvalue().decode() == r.text
+    batch = redacto.redact_batch([i["text"]] * 3, operators=ops, session=session(), threads=2)
+    assert all(b == r for b in batch)
     return {
         "text": r.text,
         "items": [[x.start, x.end, x.entity_type, x.text, x.operator] for x in r.items],

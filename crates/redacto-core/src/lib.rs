@@ -18,9 +18,11 @@ mod validate;
 mod vault;
 
 pub use config::{Engine, DEFAULT_EXTERNAL_ENTITIES};
-pub use detect::{AnalyzeOptions, Analyzer, Finding, BUILTIN_MAX_MATCH, ENTITIES};
+pub use detect::{
+    AnalyzeOptions, Analyzer, Finding, BUILTIN_MAX_MATCH, ENTITIES, MAX_BATCH_THREADS,
+};
 pub use offsets::{byte_offsets, char_offset, char_offsets};
-pub use operators::{redact, Item, Operator, Operators, Redacted};
+pub use operators::{redact, redact_batch, Item, Operator, Operators, Redacted};
 pub use pseudonym::{normalize, Key, TokenStyle, KEY_CONTEXT};
 pub use resolve::resolve_overlaps;
 pub use restore::RestoreState;

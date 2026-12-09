@@ -148,6 +148,75 @@ class Redactor:
             text, operators, key, session, entities, score_threshold, extra_spans, stacklevel=4
         )
 
+    def redact_batch(
+        self,
+        texts: Iterable[str],
+        *,
+        operators: Mapping[str, Mapping[str, Any]] | None = None,
+        key: bytes | str | None = None,
+        session: Session | None = None,
+        entities: Iterable[str] | None = None,
+        score_threshold: float = 0.0,
+        extra_spans: Iterable[Iterable[Span] | None] | None = None,
+        threads: int | None = None,
+    ) -> list[RedactResult]:
+        """`redact` over many texts, in input order, with one session for the whole batch (a new
+        one unless you pass `session`): the same results as a loop calling `redact` with that
+        session. Detection runs in parallel on up to `threads` threads (default: one per CPU,
+        at most 8) with the GIL released. `extra_spans`, if given, has one entry (or None) per
+        text."""
+        return self._batch(
+            texts, operators, key, session, entities, score_threshold, extra_spans, threads, 4
+        )
+
+    def _batch(
+        self,
+        texts: Iterable[str],
+        operators: Mapping[str, Mapping[str, Any]] | None,
+        key: bytes | str | None,
+        session: Session | None,
+        entities: Iterable[str] | None,
+        score_threshold: float,
+        extra_spans: Iterable[Iterable[Span] | None] | None,
+        threads: int | None,
+        stacklevel: int,
+    ) -> list[RedactResult]:
+        if isinstance(texts, str):
+            raise TypeError("redact_batch takes a list of texts; for one text use redact()")
+        batch = list(texts)
+        for i, text in enumerate(batch):
+            if not isinstance(text, str):
+                raise TypeError(f"texts[{i}] is {type(text).__name__}, not str")
+        if threads is not None and (not _is_index(threads) or threads < 1):
+            raise ValueError("threads must be a positive whole number")
+        if session is None:
+            session = self._session(key)
+        elif key is not None:
+            raise ValueError("pass either key or session, not both (the session already has a key)")
+        ops_json = None
+        if operators is not None:
+            ops_json = json.dumps({k: dict(v) for k, v in operators.items()})
+        if self._needs_key(operators):
+            session._warn_if_unkeyed(stacklevel=stacklevel)
+        spans = None
+        if extra_spans is not None:
+            spans = []
+            for i, s in enumerate(extra_spans):
+                try:
+                    spans.append(_spans(s))
+                except ValueError as exc:
+                    raise ValueError(f"texts[{i}]: {exc}") from None
+        out = self._engine.redact_batch(
+            batch,
+            session._native,
+            ops_json,
+            _entity_list(entities),
+            score_threshold,
+            spans,
+            threads or 0,
+        )
+        return out
+
     def redact_stream(
         self,
         chunks: "Chunks",

@@ -74,8 +74,11 @@ pub(crate) struct Detector {
     pub(crate) window: Option<usize>,
 }
 
-/// Longest built-in match a stream keeps whole (private key blocks, JWTs); longer ones may be
-/// cut between chunks.
+/// Most threads a batch uses.
+pub const MAX_BATCH_THREADS: usize = 8;
+
+/// Longest built-in match a stream keeps whole (private key blocks, JWTs); a longer one makes
+/// the stream wait for its end.
 pub const BUILTIN_MAX_MATCH: usize = 16 * 1024;
 
 /// The built-in entity types, in the order their detectors run.
@@ -457,6 +460,32 @@ impl Analyzer {
         resolve(self.candidates(hay, options, extra, 0, None), hay)
     }
 
+    /// `analyze_with` over many texts on at most `threads` threads (0: one per CPU, capped at
+    /// `MAX_BATCH_THREADS`); results in input order. `extras[i]` belongs to `texts[i]` (missing:
+    /// none).
+    pub fn analyze_batch(
+        &self,
+        texts: &[&str],
+        options: &AnalyzeOptions,
+        extras: &[Vec<Finding>],
+        threads: usize,
+    ) -> Vec<Vec<Finding>> {
+        use rayon::prelude::*;
+        let threads = batch_threads(threads);
+        let none: &[Finding] = &[];
+        let one = |(i, text): (usize, &&str)| {
+            let extra = extras.get(i).map_or(none, Vec::as_slice);
+            self.analyze_with(text.as_bytes(), options, extra)
+        };
+        if threads == 1 || texts.len() < 2 {
+            return texts.iter().enumerate().map(one).collect();
+        }
+        match pool(threads) {
+            Some(pool) => pool.install(|| texts.par_iter().enumerate().map(one).collect()),
+            None => texts.iter().enumerate().map(one).collect(),
+        }
+    }
+
     /// Every candidate starting at or after `from` (bytes before it are context only: word and
     /// number edges see them, and each search starts at `from` exactly as a whole-input search
     /// would resume there when no match crosses it). Overlaps are not resolved yet; the second
@@ -748,6 +777,35 @@ fn edges_ok(edge: Edge, hay: &[u8], s: usize, e: usize) -> bool {
                 || joins(after) && digit_at(Some(e + 1)))
         }
     }
+}
+
+/// Threads a batch uses: `threads` (0: one per CPU), between 1 and `MAX_BATCH_THREADS`.
+fn batch_threads(threads: usize) -> usize {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if threads == 0 { cpus } else { threads }.clamp(1, MAX_BATCH_THREADS)
+}
+
+/// One shared pool per thread count (at most `MAX_BATCH_THREADS` of them), built on first use.
+pub(crate) fn pool(threads: usize) -> Option<std::sync::Arc<rayon::ThreadPool>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static POOLS: OnceLock<Mutex<Vec<Option<Arc<rayon::ThreadPool>>>>> = OnceLock::new();
+    let pools = POOLS.get_or_init(|| Mutex::new(vec![None; MAX_BATCH_THREADS + 1]));
+    let mut pools = pools
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let threads = batch_threads(threads);
+    if threads == 1 {
+        return None;
+    }
+    if pools[threads].is_none() {
+        let built = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("redacto-batch-{i}"))
+            .build()
+            .ok()?;
+        pools[threads] = Some(Arc::new(built));
+    }
+    pools[threads].clone()
 }
 
 #[cfg(test)]

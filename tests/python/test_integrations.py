@@ -25,10 +25,13 @@ def _installed(module: str) -> bool:
 
 
 @pytest.mark.parametrize(("name", "framework", "extra"), INTEGRATIONS, ids=lambda v: str(v))
-def test_missing_extra_names_the_install_command(name: str, framework: str, extra: str) -> None:
-    if _installed(framework):
-        pytest.skip(f"{framework} is installed")
-    sys.modules.pop(f"redacto.integrations.{name}", None)
+def test_missing_extra_names_the_install_command(
+    name: str, framework: str, extra: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The dev environment has every extra, so hide the framework instead of skipping: a None
+    # entry makes its import fail as if it were not installed. Both entries come back after.
+    monkeypatch.delitem(sys.modules, f"redacto.integrations.{name}", raising=False)
+    monkeypatch.setitem(sys.modules, framework, None)
     with pytest.raises(ImportError, match=rf"pip install 'redacto\[{extra}\]'"):
         importlib.import_module(f"redacto.integrations.{name}")
 

@@ -59,6 +59,24 @@ def redact(
     )
 
 
+def redact_batch(
+    texts: Iterable[str],
+    *,
+    operators: Mapping[str, Mapping[str, Any]] | None = None,
+    key: bytes | str | None = None,
+    session: Session | None = None,
+    entities: Iterable[str] | None = None,
+    score_threshold: float = 0.0,
+    extra_spans: Iterable[Iterable[Any] | None] | None = None,
+    threads: int | None = None,
+) -> list[RedactResult]:
+    """`redact` over many texts in parallel, one session for the batch; see
+    `Redactor.redact_batch`."""
+    return _default._batch(
+        texts, operators, key, session, entities, score_threshold, extra_spans, threads, 4
+    )
+
+
 def redact_stream(
     chunks: Chunks,
     *,
@@ -126,6 +144,7 @@ __all__ = [
     "char_offset",
     "config_schema",
     "redact",
+    "redact_batch",
     "redact_file",
     "redact_stream",
 ]
