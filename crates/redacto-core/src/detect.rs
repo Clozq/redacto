@@ -74,6 +74,10 @@ pub(crate) struct Detector {
     pub(crate) window: Option<usize>,
 }
 
+/// Longest built-in match a stream keeps whole (private key blocks, JWTs); longer ones may be
+/// cut between chunks.
+pub const BUILTIN_MAX_MATCH: usize = 16 * 1024;
+
 /// The built-in entity types, in the order their detectors run.
 pub const ENTITIES: &[&str] = &[
     "PRIVATE_KEY",
@@ -425,6 +429,17 @@ impl Analyzer {
             .collect()
     }
 
+    /// The longest match any detector here can report (bytes): built-ins up to
+    /// `BUILTIN_MAX_MATCH`, each rule's `max_length`, the longest dictionary term. A stream holds
+    /// back this much so no value is cut between chunks.
+    pub fn max_match(&self) -> usize {
+        let rules = self.detectors.iter().filter_map(|d| d.window).max();
+        let terms = self.dictionaries.iter().map(|d| d.longest).max();
+        BUILTIN_MAX_MATCH
+            .max(rules.unwrap_or(0))
+            .max(terms.unwrap_or(0))
+    }
+
     /// Find every entity in `hay`: non-overlapping, sorted by start, byte offsets.
     pub fn analyze(&self, hay: &[u8], options: &AnalyzeOptions) -> Vec<Finding> {
         self.analyze_with(hay, options, &[])
@@ -439,6 +454,23 @@ impl Analyzer {
         options: &AnalyzeOptions,
         extra: &[Finding],
     ) -> Vec<Finding> {
+        resolve(self.candidates(hay, options, extra, 0, None), hay)
+    }
+
+    /// Every candidate starting at or after `from` (bytes before it are context only: word and
+    /// number edges see them, and each search starts at `from` exactly as a whole-input search
+    /// would resume there when no match crosses it). Overlaps are not resolved yet; the second
+    /// value is the candidate's rank among detectors (lower wins ties). `reach` collects the
+    /// bytes each match looked at (the whole regex match, which may be wider than the reported
+    /// group, as for `aws_secret_access_key = <key>`), so a stream never cuts through one.
+    pub(crate) fn candidates(
+        &self,
+        hay: &[u8],
+        options: &AnalyzeOptions,
+        extra: &[Finding],
+        from: usize,
+        mut reach: Option<&mut Vec<(usize, usize)>>,
+    ) -> Vec<(Finding, usize)> {
         let wanted_entity = |entity: &str, score: f64| {
             score >= options.score_threshold
                 && options
@@ -448,8 +480,11 @@ impl Analyzer {
         };
         let wanted = |d: &Detector| wanted_entity(&d.entity, d.score);
         let mut candidates = Vec::new();
-        let mut push = |i: usize, start: usize, end: usize| {
+        let mut push = |i: usize, start: usize, end: usize, whole: (usize, usize)| {
             let d = &self.detectors[i];
+            if let Some(r) = reach.as_deref_mut() {
+                r.push((start.min(whole.0), end.max(whole.1)));
+            }
             candidates.push((
                 Finding {
                     entity: d.entity.clone(),
@@ -461,17 +496,34 @@ impl Analyzer {
             ));
         };
         let mut digit_members = Vec::new();
+        let mut skips = Vec::new();
         for (i, d) in self.detectors.iter().enumerate() {
             if !wanted(d) {
                 continue;
             }
             match d.lane {
-                Lane::Solo => scan(d, hay, |s, e| push(i, s, e)),
+                Lane::Solo => scan(
+                    d,
+                    hay,
+                    from,
+                    |s, e, w| push(i, s, e, w),
+                    |a, b| skips.push((a, b)),
+                ),
                 Lane::Digits => digit_members.push(i),
             }
         }
         if let (Some(digits), false) = (&self.digits, digit_members.is_empty()) {
-            scan_digits(digits, &self.detectors, &digit_members, hay, &mut push);
+            scan_digits(
+                digits,
+                &self.detectors,
+                &digit_members,
+                hay,
+                from,
+                &mut push,
+            );
+        }
+        if let Some(r) = reach.as_deref_mut() {
+            r.extend(skips);
         }
         let first_dictionary = self.detectors.len();
         for (j, d) in self.dictionaries.iter().enumerate() {
@@ -483,13 +535,21 @@ impl Analyzer {
                     score: d.score,
                 };
                 d.scan(hay, |s, e| {
-                    candidates.push((finding(s, e), first_dictionary + j))
+                    if s >= from {
+                        if let Some(r) = reach.as_deref_mut() {
+                            r.push((s, e));
+                        }
+                        candidates.push((finding(s, e), first_dictionary + j));
+                    }
                 });
             }
         }
         let caller = first_dictionary + self.dictionaries.len();
         for f in extra {
             if f.start < f.end && f.end <= hay.len() && wanted_entity(&f.entity, f.score) {
+                if let Some(r) = reach.as_deref_mut() {
+                    r.push((f.start, f.end));
+                }
                 candidates.push((f.clone(), caller));
             }
         }
@@ -500,7 +560,7 @@ impl Analyzer {
                     .allows(&f.entity, &String::from_utf8_lossy(&hay[f.start..f.end]))
             });
         }
-        resolve(candidates, hay)
+        candidates
     }
 }
 
@@ -512,65 +572,95 @@ fn accept(d: &Detector, hay: &[u8], span: (usize, usize)) -> Option<(usize, usiz
         .filter(|&(s, e)| edges_ok(d.edge, hay, s, e))
 }
 
-/// Run one solo detector over `hay`. A rejected candidate resumes the search one byte after its
-/// start, so a valid value hiding behind a failed one is still found.
+/// Run one solo detector over `hay` from `from`. A rejected candidate resumes the search one
+/// byte after its start, so a valid value hiding behind a failed one is still found.
 ///
-/// A caller's rule searches a window of twice its maximum match length: a leftmost-first search
-/// may run to the end of the input deciding between branches (`a*b|a` on a long run of `a`),
-/// and repeated once per match that is quadratic. In the window, every match of up to that
-/// length is still found (it starts in the first half and ends inside), and the work per search
-/// is bounded. With no match in the window, nothing starts in its first half.
-fn scan(d: &Detector, hay: &[u8], mut found: impl FnMut(usize, usize)) {
-    let mut pos = 0;
+/// A caller's rule (`window` = its max length `w`) reports, for each start, the match found
+/// anchored there within `w` bytes: the same whatever position the search began at, so a
+/// stream restarting at a cut agrees with a whole-input run, and a long match is covered in
+/// back-to-back pieces of at most `w`. Each search looks at most `2w` ahead: a leftmost-first
+/// search may run to the end of the input deciding between branches (`a*b|a` on a long run of
+/// `a`), quadratic when repeated per match. Any start in the window's first half has `w` bytes
+/// of room, so finding nothing there (or only later starts) skips that half exactly.
+fn scan(
+    d: &Detector,
+    hay: &[u8],
+    from: usize,
+    mut found: impl FnMut(usize, usize, (usize, usize)),
+    mut skipped: impl FnMut(usize, usize),
+) {
+    let mut pos = from;
     let mut caps = d.regex.create_captures();
     while pos <= hay.len() {
-        let end = d
-            .window
-            .map_or(hay.len(), |w| pos.saturating_add(2 * w).min(hay.len()));
-        let input = Input::new(hay).range(pos..end);
-        let missed = |pos: usize| match d.window {
-            Some(w) if end < hay.len() => Some(pos + w + 1),
-            _ => None,
-        };
-        let (whole, part) = if d.group == 0 {
-            match d.regex.search(&input) {
-                Some(m) => ((m.start(), m.end()), Some((m.start(), m.end()))),
-                None => match missed(pos) {
-                    Some(next) => {
-                        pos = next;
+        let (whole, part) = match d.window {
+            None => match search(d, hay, pos..hay.len(), false, &mut caps) {
+                Some(hit) => hit,
+                None => break,
+            },
+            Some(w) => {
+                let end = pos.saturating_add(2 * w).min(hay.len());
+                let first = search(d, hay, pos..end, false, &mut caps).map(|(m, _)| m.0);
+                let start = match first {
+                    Some(s) if s <= pos + w || end == hay.len() => s,
+                    _ if end < hay.len() => {
+                        pos += w + 1;
                         continue;
                     }
-                    None => break,
-                },
-            }
-        } else {
-            d.regex.search_captures(&input, &mut caps);
-            match caps.get_match() {
-                Some(m) => (
-                    (m.start(), m.end()),
-                    caps.get_group(d.group).map(|g| (g.start, g.end)),
-                ),
-                None => match missed(pos) {
-                    Some(next) => {
-                        pos = next;
+                    _ => break,
+                };
+                let limit = start.saturating_add(w).min(hay.len());
+                match search(d, hay, start..limit, true, &mut caps) {
+                    Some(hit) => hit,
+                    None => {
+                        pos = start + 1; // only longer than `w` here: not a match
                         continue;
                     }
-                    None => break,
-                },
+                }
             }
         };
         match part.and_then(|span| accept(d, hay, span)) {
             Some((s, e)) => {
-                found(s, e);
+                found(s, e, whole);
                 pos = resume_after(d, whole, e);
             }
             // A caller's rule is only ever rejected for an empty group: everything up to the
             // whole match's end would give the same answer, so skip it (keeps rules linear).
+            // A stream must not cut inside that skip.
             None if d.check == Check::None && d.edge == Edge::Free => {
+                skipped(whole.0, whole.1);
                 pos = whole.1.max(whole.0 + 1);
             }
             None => pos = resume_rejected(d, hay, whole.0),
         }
+    }
+}
+
+type Hit = ((usize, usize), Option<(usize, usize)>);
+
+/// One search in `range`: the whole match and the reported group's span.
+fn search(
+    d: &Detector,
+    hay: &[u8],
+    range: std::ops::Range<usize>,
+    anchored: bool,
+    caps: &mut regex_automata::util::captures::Captures,
+) -> Option<Hit> {
+    let mut input = Input::new(hay).range(range);
+    if anchored {
+        input = input.anchored(Anchored::Yes);
+    }
+    if d.group == 0 {
+        d.regex
+            .search(&input)
+            .map(|m| ((m.start(), m.end()), Some((m.start(), m.end()))))
+    } else {
+        d.regex.search_captures(&input, caps);
+        caps.get_match().map(|m| {
+            (
+                (m.start(), m.end()),
+                caps.get_group(d.group).map(|g| (g.start, g.end)),
+            )
+        })
     }
 }
 
@@ -605,10 +695,11 @@ fn scan_digits(
     detectors: &[Detector],
     members: &[usize],
     hay: &[u8],
-    found: &mut impl FnMut(usize, usize, usize),
+    from: usize,
+    found: &mut impl FnMut(usize, usize, usize, (usize, usize)),
 ) {
-    let mut next = vec![0; members.len()];
-    let mut pos = 0;
+    let mut next = vec![from; members.len()];
+    let mut pos = from;
     while pos <= hay.len() {
         let Some(m) = starts.search(&Input::new(hay).range(pos..)) else {
             break;
@@ -622,7 +713,7 @@ fn scan_digits(
             let anchored = Input::new(hay).range(s..).anchored(Anchored::Yes);
             if let Some(mm) = d.regex.search(&anchored) {
                 if let Some((a, b)) = accept(d, hay, (mm.start(), mm.end())) {
-                    found(i, a, b);
+                    found(i, a, b, (mm.start(), mm.end()));
                     next[k] = resume_after(d, (mm.start(), mm.end()), b);
                 }
             }

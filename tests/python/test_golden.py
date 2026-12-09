@@ -1,3 +1,4 @@
+import io
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -36,9 +37,26 @@ def _result(r: Any) -> dict[str, Any]:
     }
 
 
+def _pieces(text: str, size: int = 3) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
 def _redactor_redact(i: dict[str, Any]) -> dict[str, Any]:
     redactor = redacto.Redactor.from_config(i["config"], key=i["key"])
-    return _result(redactor.redact(i["text"], operators=i["operators"], session=redactor.session()))
+    result = _result(
+        redactor.redact(i["text"], operators=i["operators"], session=redactor.session())
+    )
+    # The streaming entry points must give the same text for every case.
+    streamed = redactor.redact_stream(
+        _pieces(i["text"]), operators=i["operators"], session=redactor.session()
+    )
+    assert "".join(streamed) == result["text"]
+    out = io.BytesIO()
+    redactor.redact_file(
+        io.BytesIO(i["text"].encode()), out, operators=i["operators"], session=redactor.session()
+    )
+    assert out.getvalue().decode() == result["text"]
+    return result
 
 
 def _presidio_analyze(i: dict[str, Any]) -> list[list[Any]]:
@@ -67,8 +85,16 @@ def _logging_filter(i: dict[str, Any]) -> dict[str, Any]:
 
 
 def _redact(i: dict[str, Any]) -> dict[str, Any]:
-    session = redacto.Session(i["key"], hash_length=i.get("hash_length", 8))
-    r = redacto.redact(i["text"], operators=i.get("operators"), session=session)
+    def session() -> redacto.Session:
+        return redacto.Session(i["key"], hash_length=i.get("hash_length", 8))
+
+    r = redacto.redact(i["text"], operators=i.get("operators"), session=session())
+    ops = i.get("operators")
+    streamed = redacto.redact_stream(_pieces(i["text"], 2), operators=ops, session=session())
+    assert "".join(streamed) == r.text
+    out = io.BytesIO()
+    redacto.redact_file(io.BytesIO(i["text"].encode()), out, operators=ops, session=session())
+    assert out.getvalue().decode() == r.text
     return {
         "text": r.text,
         "items": [[x.start, x.end, x.entity_type, x.text, x.operator] for x in r.items],

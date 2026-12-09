@@ -51,6 +51,8 @@ pub(crate) struct Dictionary {
     automaton: AhoCorasick,
     /// Per term: does it start / end with a word character (only then is that edge checked)?
     edges: Vec<(bool, bool)>,
+    /// The longest term, in bytes.
+    pub(crate) longest: usize,
 }
 
 impl Dictionary {
@@ -95,6 +97,7 @@ impl Dictionary {
             score,
             automaton,
             edges,
+            longest: kept.iter().map(|t| t.len()).max().unwrap_or(0),
         })
     }
 

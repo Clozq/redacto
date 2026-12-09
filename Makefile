@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python integrations bench-smoke
+.PHONY: check rust python integrations bench-smoke bench-stream
 
 check: rust python
 
@@ -25,3 +25,9 @@ integrations:
 # Release-build throughput smoke test (F02 target: >= 200 MB/s single thread).
 bench-smoke:
 	cargo test --release -p redacto-core --test throughput -- --ignored --nocapture
+
+# Streaming (F08): 1 GiB generated log through redact_file on a release build; peak memory and
+# file throughput vs in-memory. Leaves a release build installed in the dev environment.
+bench-stream:
+	uv run --no-sync maturin develop --uv --release --quiet
+	uv run --no-sync python bench/stream.py

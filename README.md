@@ -57,6 +57,23 @@ redactor.redact(text, extra_spans=[("PERSON", 0, 12, 0.9)])
 A full example is in `examples/redact-config.yaml`. Mistakes (a bad regex, an unknown operator or
 entity, a misspelt key) fail when the config loads, naming the rule.
 
+## Streams and large files
+
+```python
+import redacto
+
+redacto.redact_file("app.log", "app.redacted.log")  # 1 MiB at a time, GIL released
+for piece in redacto.redact_stream(chunks):  # str or bytes chunks, or a file object
+    sink.write(piece)
+```
+
+The output is exactly what `redact` gives for the whole input, while only a bounded tail is held
+(the longest match any detector can report: 16 KiB for built-ins such as private key blocks, more
+for long custom rules or dictionary terms; a longer match is held until it ends, and only chains of
+matches running past 1 MiB may be cut). A 1 GiB log
+streams with under 64 MiB of extra memory. `line_mode=True` cuts after newlines with no tail: faster
+for logs, but a value spanning lines (a private key block) can be missed at a batch boundary.
+
 ## FastAPI and Starlette
 
 ```python

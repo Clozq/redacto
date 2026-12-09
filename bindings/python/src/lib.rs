@@ -11,8 +11,11 @@ use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyString};
-use redacto_core::{AnalyzeOptions, Engine, Finding, Key, Session, TokenStyle};
+use pyo3::types::{PyBytes, PyInt, PyString};
+use redacto_core::{
+    AnalyzeOptions, Engine, Finding, Key, Operators, Session, StreamContext, StreamOptions,
+    StreamState, TokenStyle,
+};
 
 /// The text of a Python string, with each lone surrogate code point replaced by one U+FFFD.
 /// (UTF-32 keeps code points apart; UTF-16 would join an adjacent high+low pair into one.)
@@ -268,6 +271,53 @@ impl PyEngine {
         Ok(to_python_findings(&text, &found))
     }
 
+    /// A stream redacting with `session`: same operators, entities and threshold as `redact`.
+    /// `max_match` (bytes kept whole across chunks) defaults to the longest match any detector
+    /// can report; `line_mode` cuts only after newlines and holds no tail.
+    #[pyo3(signature = (session, operators_json=None, entities=None, score_threshold=0.0, line_mode=false, max_match=None, batch=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn stream(
+        slf: &Bound<'_, Self>,
+        session: Py<PySession>,
+        operators_json: Option<&str>,
+        entities: Option<Vec<String>>,
+        score_threshold: f64,
+        line_mode: bool,
+        max_match: Option<usize>,
+        batch: Option<usize>,
+    ) -> PyResult<PyStream> {
+        let me = slf.get();
+        let options = options(&me.inner, entities, score_threshold)?;
+        let operators = match operators_json {
+            None => me.inner.operators.clone(),
+            Some(j) => overlay(&me.inner, j)?,
+        };
+        let mut opts = StreamOptions::for_analyzer(&me.inner.analyzer);
+        if let Some(m) = max_match {
+            if m == 0 {
+                return Err(PyValueError::new_err("max_match must be at least 1 byte"));
+            }
+            opts.max_match = m;
+        }
+        if let Some(b) = batch {
+            opts.batch = b.max(1);
+        }
+        opts.line_mode = line_mode;
+        Ok(PyStream {
+            engine: slf.clone().unbind(),
+            session,
+            operators,
+            options,
+            state: StreamState::new(opts),
+            finished: false,
+        })
+    }
+
+    /// The longest match a stream keeps whole by default (bytes).
+    fn max_match(&self) -> usize {
+        self.inner.analyzer.max_match()
+    }
+
     /// Redact `text`: `(new_text, [(start, end, entity_type, new_text, operator)])`, character
     /// offsets into the new text. `operators_json` (`{"DEFAULT"|entity: {"type": ...}}`) is laid
     /// over the config's operators per entity.
@@ -288,16 +338,7 @@ impl PyEngine {
         let ops = match operators_json {
             None => &self.inner.operators,
             Some(j) => {
-                let v: serde_json::Value =
-                    serde_json::from_str(j).map_err(|e| PyValueError::new_err(e.to_string()))?;
-                overlaid = self
-                    .inner
-                    .operators
-                    .overlay(&v)
-                    .map_err(PyValueError::new_err)?;
-                self.inner
-                    .check_operators(&overlaid)
-                    .map_err(PyValueError::new_err)?;
+                overlaid = overlay(&self.inner, j)?;
                 &overlaid
             }
         };
@@ -335,12 +376,96 @@ impl PyEngine {
     }
 }
 
+/// The engine's operators with `operators_json` laid over them, checked against its entities.
+fn overlay(engine: &Engine, operators_json: &str) -> PyResult<Operators> {
+    let v: serde_json::Value =
+        serde_json::from_str(operators_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let ops = engine
+        .operators
+        .overlay(&v)
+        .map_err(PyValueError::new_err)?;
+    engine
+        .check_operators(&ops)
+        .map_err(PyValueError::new_err)?;
+    Ok(ops)
+}
+
+/// A redaction stream over one engine and session: `feed` bytes, get back what is final;
+/// `finish` flushes. Output equals one-shot redaction of the whole input (see the core's
+/// stream module); invalid UTF-8 becomes U+FFFD. Feeding releases the GIL.
+#[pyclass(name = "Stream", module = "redacto._core")]
+struct PyStream {
+    engine: Py<PyEngine>,
+    session: Py<PySession>,
+    operators: Operators,
+    options: AnalyzeOptions,
+    state: StreamState,
+    finished: bool,
+}
+
+impl PyStream {
+    fn run(&mut self, py: Python<'_>, data: Option<&[u8]>) -> PyResult<Vec<u8>> {
+        if self.finished {
+            return Err(PyValueError::new_err("this stream is finished"));
+        }
+        let engine = self.engine.get();
+        let session = self.session.get();
+        let (state, operators, options) = (&mut self.state, &self.operators, &self.options);
+        let out = py.detach(|| {
+            let cx = StreamContext {
+                analyzer: &engine.inner.analyzer,
+                options,
+                operators,
+            };
+            let mut guard = session
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match data {
+                Some(chunk) => state.feed(&cx, &mut guard, chunk),
+                None => state.finish(&cx, &mut guard),
+            }
+        });
+        if data.is_none() {
+            self.finished = true;
+        }
+        Ok(out)
+    }
+}
+
+#[pymethods]
+impl PyStream {
+    /// Take a chunk of UTF-8 bytes; returns the redacted text that is final so far.
+    fn feed<'py>(&mut self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let out = self.run(py, Some(data))?;
+        Ok(PyBytes::new(py, &out))
+    }
+
+    /// End of input: the rest, redacted. The stream cannot be fed afterwards.
+    fn finish<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let out = self.run(py, None)?;
+        Ok(PyBytes::new(py, &out))
+    }
+
+    /// Most bytes held at once.
+    #[getter]
+    fn peak(&self) -> usize {
+        self.state.peak()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Stream(peak={} bytes)", self.state.peak())
+    }
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", redacto_core::VERSION)?;
     m.add("KEY_CONTEXT", redacto_core::KEY_CONTEXT)?;
     m.add_class::<PySession>()?;
     m.add_class::<PyEngine>()?;
+    m.add_class::<PyStream>()?;
+    m.add("DEFAULT_BATCH", redacto_core::DEFAULT_BATCH)?;
     m.add_function(wrap_pyfunction!(char_offset, m)?)?;
     m.add_function(wrap_pyfunction!(entities, m)?)?;
     m.add_function(wrap_pyfunction!(resolve, m)?)?;

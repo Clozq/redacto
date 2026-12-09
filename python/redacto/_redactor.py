@@ -2,14 +2,17 @@
 
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from redacto import _core
 from redacto._config import load_file, prepare
 from redacto._session import Session, _key_bytes
 from redacto.types import OperatorResult, RecognizerResult, RedactResult
+
+if TYPE_CHECKING:
+    from redacto._stream import Chunks, PathOrFile
 
 _KEYED_OPERATORS = {"hash", "pseudonym", "synthetic"}
 
@@ -144,6 +147,79 @@ class Redactor:
         return self._redact(
             text, operators, key, session, entities, score_threshold, extra_spans, stacklevel=4
         )
+
+    def redact_stream(
+        self,
+        chunks: "Chunks",
+        *,
+        operators: Mapping[str, Mapping[str, Any]] | None = None,
+        key: bytes | str | None = None,
+        session: Session | None = None,
+        entities: Iterable[str] | None = None,
+        score_threshold: float = 0.0,
+        line_mode: bool = False,
+        max_match: int | None = None,
+    ) -> Iterator[Any]:
+        """Redact text arriving in chunks: an iterable of str (yields str) or bytes (yields bytes;
+        invalid UTF-8 becomes U+FFFD), or a text or binary file object. The output equals
+        `redact` on the whole input, while only a bounded tail is held: `max_match` bytes
+        (default: the longest match any detector reports; 16 KiB for built-ins, more for long
+        rules or dictionary terms). A longer match makes the stream hold text until it ends;
+        only chains of matches running past 16 x that tail (at least 1 MiB) may be cut. The GIL
+        is released while each chunk is processed.
+
+        `line_mode=True` cuts only after newlines and holds no tail: faster for logs, but a value
+        spanning lines (a private key block) is missed when a batch boundary falls inside it.
+        Errors and key warnings are raised here, not at the first chunk."""
+        from redacto._stream import open_stream
+
+        return open_stream(
+            self,
+            chunks,
+            operators,
+            key,
+            session,
+            entities,
+            score_threshold,
+            line_mode,
+            max_match,
+            stacklevel=4,
+        )
+
+    def redact_file(
+        self,
+        src: "PathOrFile",
+        dst: "PathOrFile",
+        *,
+        operators: Mapping[str, Mapping[str, Any]] | None = None,
+        key: bytes | str | None = None,
+        session: Session | None = None,
+        entities: Iterable[str] | None = None,
+        score_threshold: float = 0.0,
+        line_mode: bool = False,
+        max_match: int | None = None,
+    ) -> int:
+        """Redact a file (path or file object) into another; returns the number of UTF-8 bytes of
+        redacted output. Reads 1 MiB at a time with the GIL released; a `dst` path is written to
+        a private temporary file beside it and replaced only on success (the new file gets
+        owner-only permissions)."""
+        from redacto._stream import redact_file
+
+        options = {
+            "operators": operators,
+            "key": key,
+            "session": session,
+            "entities": entities,
+            "score_threshold": score_threshold,
+            "line_mode": line_mode,
+            "max_match": max_match,
+        }
+        return redact_file(self, src, dst, options, stacklevel=4)
+
+    @property
+    def max_match(self) -> int:
+        """Bytes a stream keeps whole across chunks by default."""
+        return self._engine.max_match()
 
     def _has_key(self) -> bool:
         return self._key is not None

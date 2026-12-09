@@ -64,11 +64,14 @@ fn continues_local_part(hay: &[u8], start: usize) -> bool {
     start > 0 && (hay[start - 1].is_ascii_alphanumeric() || b"_%+-".contains(&hay[start - 1]))
 }
 
+/// Bytes before an email candidate `is_url_password` reads (a stream keeps more as context).
+pub(crate) const URL_LOOKBACK: usize = 512;
+
 /// Inside a URL's userinfo with a password (`scheme://` user `:` password `@` host) the text is
 /// a password, not an email's local part; URL_CREDENTIALS reports it. Walks back over userinfo
 /// bytes to `://` and needs a `:` on the way. `mailto:x@y` has no `//`, so it stays an email.
 fn is_url_password(hay: &[u8], start: usize) -> bool {
-    let from = start.saturating_sub(512);
+    let from = start.saturating_sub(URL_LOOKBACK);
     let back = &hay[from..start];
     let run = back
         .iter()

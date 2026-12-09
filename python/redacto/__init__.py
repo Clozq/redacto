@@ -1,6 +1,6 @@
 """redacto: fast, deterministic PII and secrets redaction with a Rust core."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from redacto import _core
@@ -8,6 +8,9 @@ from redacto._config import config_schema
 from redacto._core import __version__, char_offset
 from redacto._redactor import Redactor, Span
 from redacto._session import NoKeyWarning, Session
+from redacto._stream import Chunks, PathOrFile
+from redacto._stream import open_stream as _open_stream
+from redacto._stream import redact_file as _redact_file
 from redacto.types import OperatorResult, RecognizerResult, RedactResult
 
 #: Built-in entity types.
@@ -56,6 +59,59 @@ def redact(
     )
 
 
+def redact_stream(
+    chunks: Chunks,
+    *,
+    operators: Mapping[str, Mapping[str, Any]] | None = None,
+    key: bytes | str | None = None,
+    session: Session | None = None,
+    entities: Iterable[str] | None = None,
+    score_threshold: float = 0.0,
+    line_mode: bool = False,
+    max_match: int | None = None,
+) -> Iterator[Any]:
+    """`redact` for text arriving in chunks (str or bytes iterables, file objects), in bounded
+    memory and with the same output; see `Redactor.redact_stream`."""
+    return _open_stream(
+        _default,
+        chunks,
+        operators,
+        key,
+        session,
+        entities,
+        score_threshold,
+        line_mode,
+        max_match,
+        stacklevel=3,
+    )
+
+
+def redact_file(
+    src: PathOrFile,
+    dst: PathOrFile,
+    *,
+    operators: Mapping[str, Mapping[str, Any]] | None = None,
+    key: bytes | str | None = None,
+    session: Session | None = None,
+    entities: Iterable[str] | None = None,
+    score_threshold: float = 0.0,
+    line_mode: bool = False,
+    max_match: int | None = None,
+) -> int:
+    """Redact a file into another (paths or file objects); returns the bytes written. See
+    `Redactor.redact_file`."""
+    options = {
+        "operators": operators,
+        "key": key,
+        "session": session,
+        "entities": entities,
+        "score_threshold": score_threshold,
+        "line_mode": line_mode,
+        "max_match": max_match,
+    }
+    return _redact_file(_default, src, dst, options, stacklevel=3)
+
+
 __all__ = [
     "ENTITIES",
     "NoKeyWarning",
@@ -69,4 +125,6 @@ __all__ = [
     "char_offset",
     "config_schema",
     "redact",
+    "redact_file",
+    "redact_stream",
 ]
