@@ -43,6 +43,7 @@ from redacto._web import (
     _NDJSON,
     _SSE,
     _TEXT,
+    BodyRefusedError,
     LineStreamer,
     Operators,
     Path,
@@ -59,6 +60,7 @@ from redacto._web import (
     parse_fields,
     pick_rule,
     redact_json,
+    redact_request_body,
     settle_key,
 )
 
@@ -84,15 +86,32 @@ _MiB = 1024 * 1024
 
 
 class SessionStore:
-    """Sessions by conversation id: at most `max_sessions` (least recently used go first), each
-    dropped `ttl` seconds after its last use. Thread-safe. Ids are kept in memory only."""
+    """Sessions by conversation id, kept in memory: at most `max_sessions` (least recently used
+    go first), each dropped `ttl` seconds after its last use. Thread-safe.
 
-    def __init__(self, max_sessions: int = 10_000, ttl: float = 3600.0) -> None:
-        if max_sessions < 1 or ttl <= 0:
-            raise ValueError("max_sessions must be >= 1 and ttl > 0")
+    Clients pick the id, so vaults are bounded too: a conversation whose vault grows past
+    `max_vault` surrogates is wiped and starts afresh, and while all vaults together hold more
+    than `max_total` the least recently used are wiped (their tokens then stay unrestored).
+    Sizes are measured after each request (`release`)."""
+
+    def __init__(
+        self,
+        max_sessions: int = 10_000,
+        ttl: float = 3600.0,
+        max_vault: int = 100_000,
+        max_total: int = 1_000_000,
+    ) -> None:
+        if max_sessions < 1 or ttl <= 0 or max_vault < 1 or max_total < max_vault:
+            raise ValueError(
+                "max_sessions and max_vault must be >= 1, ttl > 0, max_total >= max_vault"
+            )
         self.max_sessions = max_sessions
         self.ttl = ttl
-        self._items: OrderedDict[str, tuple[float, Session]] = OrderedDict()
+        self.max_vault = max_vault
+        self.max_total = max_total
+        # id -> (last use, session, vault size when last measured)
+        self._items: OrderedDict[str, tuple[float, Session, int]] = OrderedDict()
+        self._total = 0
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
@@ -101,22 +120,56 @@ class SessionStore:
     def __repr__(self) -> str:
         return f"SessionStore({len(self)}/{self.max_sessions} sessions, ttl={self.ttl:g}s)"
 
+    def _drop_oldest(self) -> None:
+        _, (_, session, size) = self._items.popitem(last=False)
+        self._total -= size
+        session.forget()
+
     def get(self, conversation_id: str, factory: Callable[[], Session]) -> Session:
-        """The session for this id, made with `factory` if it is new or expired."""
+        """The session for this id, made with `factory` if it is new, expired or over
+        `max_vault`."""
         now = time.monotonic()
         with self._lock:
             found = self._items.pop(conversation_id, None)
-            session = found[1] if found and now - found[0] < self.ttl else factory()
-            self._items[conversation_id] = (now, session)
+            session: Session | None = None
+            size = 0
+            if found is not None:
+                self._total -= found[2]
+                if now - found[0] < self.ttl and len(found[1]) <= self.max_vault:
+                    session, size = found[1], found[2]
+                else:
+                    found[1].forget()
+            if session is None:
+                session = factory()
+            self._items[conversation_id] = (now, session, size)
+            self._total += size
             while len(self._items) > self.max_sessions:
-                self._items.popitem(last=False)
+                self._drop_oldest()
             # Expired entries sit at the old end: drop them as we pass.
             while self._items:
                 oldest = next(iter(self._items.values()))
                 if now - oldest[0] < self.ttl:
                     break
-                self._items.popitem(last=False)
+                self._drop_oldest()
             return session
+
+    def release(self, conversation_id: str) -> None:
+        """Measure a conversation's vault after a request and enforce the size limits."""
+        with self._lock:
+            found = self._items.get(conversation_id)
+            if found is None:
+                return
+            used, session, old = found
+            size = len(session)
+            if size > self.max_vault:
+                del self._items[conversation_id]
+                self._total -= old
+                session.forget()
+            else:
+                self._items[conversation_id] = (used, session, size)
+                self._total += size - old
+            while self._total > self.max_total and self._items:
+                self._drop_oldest()
 
 
 def redacto_session(request: Request) -> Session:
@@ -211,12 +264,13 @@ class RedactoMiddleware:
     def _rule(self, path: str, method: str) -> Rule | None:
         return pick_rule(self._rules, self._exclude, path, method)
 
-    def _session(self, headers: list[tuple[bytes, bytes]]) -> Session:
+    def _session(self, headers: list[tuple[bytes, bytes]]) -> tuple[Session, str | None]:
+        """(session, conversation id or None for a one-request session)."""
         new = functools.partial(self._redactor._session, self._key)
         conversation = _header(headers, self._header) if self._header else None
         if conversation and len(conversation) <= _MAX_CONVERSATION_ID:
-            return self._sessions.get(conversation, new)
-        return new()
+            return self._sessions.get(conversation, new), conversation
+        return new(), None
 
     def _warn_compressed(self) -> None:
         if not self._warned_compressed:
@@ -236,7 +290,16 @@ class RedactoMiddleware:
         if rule is None:
             await self.app(scope, receive, send)
             return
-        session = self._session(scope.get("headers", []))
+        session, conversation = self._session(scope.get("headers", []))
+        try:
+            await self._handle(scope, receive, send, rule, session)
+        finally:
+            if conversation is not None:
+                self._sessions.release(conversation)
+
+    async def _handle(
+        self, scope: Scope, receive: Receive, send: Send, rule: Rule, session: Session
+    ) -> None:
         ops = rule.operators if rule.operators is not None else self._operators
 
         def scrub(text: str) -> str:
@@ -273,7 +336,7 @@ class RedactoMiddleware:
         headers: list[tuple[bytes, bytes]] = list(scope.get("headers", []))
         content_type = _header(headers, b"content-type")
         # FastAPI parses a body without Content-Type as JSON, so such bodies are redacted too.
-        kind, charset = _kind(content_type) if content_type else (_JSON, "utf-8")
+        kind = _kind(content_type)[0] if content_type else _JSON
         if kind is None:
             return scope, receive
         if _compressed(headers):
@@ -298,12 +361,13 @@ class RedactoMiddleware:
             if not message.get("more_body", False):
                 break
         raw = b"".join(chunks)
-        if not content_type:
-            try:
-                raw.decode("utf-8")
-            except UnicodeDecodeError:  # untyped binary upload: not text, leave it
-                return scope, _replay(raw, receive)
-        body = _encode(_whole_scrub(scrub, rule._paths, kind), charset)(raw) if raw else raw
+        try:
+            body = redact_request_body(raw, content_type, scrub, rule._paths)
+        except BodyRefusedError as refused:
+            await _plain(send, refused.status, refused.detail)
+            return None
+        if body is None:  # untyped binary upload: not text, leave it
+            return scope, _replay(raw, receive)
         scope["headers"] = _set_length(headers, len(body))
         return scope, _replay(body, receive)
 

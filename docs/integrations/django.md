@@ -46,7 +46,11 @@ restore a model's reply, for example).
 ## Limits
 
 - Request bodies: JSON, text and bodies without a Content-Type are redacted; forms and uploads
-  are not. Bigger than `MAX_BODY`: 413; compressed: 415. Never passed on unredacted.
+  are not. Bigger than `MAX_BODY`: 413; compressed: 415; invalid JSON: 400; a charset that does
+  not keep ASCII as ASCII (UTF-16 text, EBCDIC) or does not match the body: 415. Never passed on
+  unredacted.
+- Streamed responses are redacted one line (event) at a time: a value split across lines or
+  events, as in LLM token streams, is not caught.
 - Compressed responses are left alone: put `GZipMiddleware` before this middleware in
   `MIDDLEWARE`, so it compresses after redaction.
 - Only bodies are scrubbed, not query strings, headers or what you store: use the DRF fields or

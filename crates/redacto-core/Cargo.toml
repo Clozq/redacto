@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["pii", "redaction", "privacy", "pseudonymization", "presidio"]
+categories = ["text-processing"]
 
 [lints]
 workspace = true

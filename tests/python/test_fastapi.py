@@ -98,13 +98,13 @@ def test_t1_request_field_pseudonymized_before_route_with_true_length(keyed: str
     assert again["messages"][0]["content"] == seen["messages"][0]["content"]
 
 
-def test_t1_text_and_invalid_json_bodies_are_redacted_as_text() -> None:
+def test_t1_text_is_redacted_and_invalid_json_is_refused() -> None:
     client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
     r = client.post("/echo", content=f"mail {EMAIL}", headers={"content-type": "text/plain"})
     assert r.text == "mail <EMAIL_ADDRESS>"
     bad = f'{{"broken": "{EMAIL}"'
     r = client.post("/echo", content=bad, headers={"content-type": "application/json"})
-    assert r.text == '{"broken": "<EMAIL_ADDRESS>"'
+    assert r.status_code == 400 and EMAIL not in r.text
 
 
 def test_t1_over_cap_is_refused_never_passed_raw() -> None:
@@ -495,7 +495,7 @@ def test_deep_json_never_fails_open() -> None:
     client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
     too_deep = "[" * 100_000 + json.dumps(EMAIL) + "]" * 100_000  # json.loads recursion limit
     r = client.post("/echo", content=too_deep, headers={"content-type": "application/json"})
-    assert r.status_code == 200 and EMAIL not in r.text and "<EMAIL_ADDRESS>" in r.text
+    assert r.status_code == 400 and EMAIL not in r.text  # unparseable for the app too: refused
 
 
 def test_decorator_redacts_nested_models_tuples_and_dataclasses() -> None:
@@ -544,10 +544,13 @@ def test_range_requests_get_the_whole_redacted_body(tmp_path: Path) -> None:
 
 def test_odd_charsets_and_line_separators_do_not_break_redaction() -> None:
     client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
-    for charset in ("base64", "rot13", "no-such-charset"):
+    for charset in ("base64", "rot13", "no-such-charset", "utf-16", "cp037"):
         head = {"content-type": f"text/plain; charset={charset}"}
         r = client.post("/echo", content=f"to {EMAIL}".encode(), headers=head)
-        assert r.status_code == 200 and r.content == b"to <EMAIL_ADDRESS>", charset
+        assert r.status_code == 415 and EMAIL.encode() not in r.content, charset
+    head = {"content-type": "text/plain; charset=latin-1"}
+    r = client.post("/echo", content=f"to {EMAIL}".encode("latin-1"), headers=head)
+    assert r.status_code == 200 and r.content == b"to <EMAIL_ADDRESS>"
 
     app = FastAPI()
     app.add_middleware(RedactoMiddleware, rules=[Rule(fields=["m"])])
@@ -562,3 +565,82 @@ def test_odd_charsets_and_line_separators_do_not_break_redaction() -> None:
 
     got = json.loads(TestClient(app).get("/nd").text)
     assert got == {"m": "a\u2028b <EMAIL_ADDRESS>", "keep": EMAIL}  # field-aware, not text
+
+
+# F14 security review: request bodies are read as the application reads them -----------------
+SSN = "987-65-4321"
+
+
+def _seen(r: Any, encoding: str = "utf-8") -> Any:
+    return json.loads(r.content.decode(encoding))
+
+
+@pytest.mark.parametrize(
+    ("raw", "encoding"),
+    [
+        (json.dumps({"ssn": SSN, "mail": EMAIL}).encode("utf-16-le"), "utf-16-le"),
+        (json.dumps({"ssn": SSN, "mail": EMAIL}).encode("utf-16"), "utf-16"),
+        (json.dumps({"ssn": SSN, "mail": EMAIL}).encode("utf-32-be"), "utf-32-be"),
+        (b"\xef\xbb\xbf" + json.dumps({"ssn": SSN, "mail": EMAIL}).encode(), "utf-8-sig"),
+    ],
+)
+def test_json_bodies_in_any_json_encoding_are_redacted(raw: bytes, encoding: str) -> None:
+    app = FastAPI()
+    app.add_middleware(RedactoMiddleware, rules=[Rule("/in", response=False)])
+    seen: list[Any] = []
+
+    @app.post("/in")
+    async def take(request: Request) -> dict[str, bool]:
+        seen.append(await request.json())  # Starlette parses the bytes, whatever the charset
+        return {"ok": True}
+
+    client = TestClient(app)
+    for head in ({"content-type": "application/json"}, {}):  # declared, and untyped
+        seen.clear()
+        r = client.post("/in", content=raw, headers=head)
+        assert r.status_code == 200, (encoding, head)
+        assert seen == [{"ssn": "<US_SSN>", "mail": "<EMAIL_ADDRESS>"}], (encoding, head)
+
+
+def test_json_escapes_are_decoded_before_detection() -> None:
+    client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
+    raw = b'{"mail": "jane\\u0040example.com"}'
+    r = client.post("/echo", content=raw, headers={"content-type": "application/json"})
+    assert _seen(r) == {"mail": "<EMAIL_ADDRESS>"}
+
+
+def test_json_body_that_does_not_match_its_declared_charset_is_refused() -> None:
+    client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
+    raw = json.dumps({"mail": EMAIL}).encode("cp037")
+    for charset in ("cp037", "utf-16", "no-such-charset"):
+        body = raw if charset == "cp037" else json.dumps({"mail": EMAIL}).encode()
+        head = {"content-type": f"application/json; charset={charset}"}
+        r = client.post("/echo", content=body, headers=head)
+        assert r.status_code in (400, 415) and EMAIL.encode() not in r.content, charset
+    head = {"content-type": "application/json; charset=utf-16"}
+    r = client.post("/echo", content=json.dumps({"mail": EMAIL}).encode("utf-16"), headers=head)
+    assert r.status_code == 200 and _seen(r, "utf-16") == {"mail": "<EMAIL_ADDRESS>"}
+
+
+def test_session_store_bounds_each_vault_and_all_vaults_together(keyed: str) -> None:
+    store = SessionStore(max_vault=3, max_total=5)
+    client = TestClient(
+        echo_app(key_env=keyed, operators=PSEUDO, sessions=store, rules=[Rule(response=False)])
+    )
+
+    def send(conversation: str, n: int) -> None:
+        mails = [f"user{i}@example.com" for i in range(n)]
+        client.post(
+            "/echo", json={"m": " ".join(mails)}, headers={"x-conversation-id": conversation}
+        )
+
+    send("a", 2)
+    first = store.get("a", lambda: Session(KEY))
+    assert len(first) == 2
+    send("a", 4)  # past max_vault: wiped after the request, the next one starts afresh
+    assert len(first) == 0 and len(store.get("a", lambda: Session(KEY))) == 0
+    send("b", 3)
+    send("c", 3)  # 6 > max_total: the least recently used vault is wiped
+    assert store._total <= store.max_total
+    with pytest.raises(ValueError):
+        SessionStore(max_vault=10, max_total=5)

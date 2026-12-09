@@ -161,7 +161,9 @@ async def chat(body: dict, session: Annotated[Session, Depends(redacto_session)]
 ```
 
 Requests and responses (JSON field-aware, or text) are redacted on matching routes; streamed text,
-NDJSON and server-sent events go line by line without holding the whole body. Requests that share an
+NDJSON and server-sent events go one line (event) at a time without holding the whole body, so a
+value split across LLM token events is not caught: proxy model replies with `response=False` and
+restore them. Requests that share an
 unguessable `X-Conversation-Id` share a session, so a chat keeps stable pseudonyms. Bodies over
 `max_body` (10 MiB) are refused with 413, never passed on unredacted. `@redact_response` redacts a
 single route's return value. A runnable proxy is in `examples/fastapi_llm_proxy/`.

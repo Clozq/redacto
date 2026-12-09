@@ -53,9 +53,21 @@ assert answer["reply"] == "Sure, I will write to jane@example.com"
 - `exclude`: path globs never touched; `max_body`: larger bodies are refused (default 10 MiB).
 - `conversation_header`: requests with the same value share a session (default
   `X-Conversation-Id`). Use random UUIDs: anyone who can send a known id joins that session.
+- `sessions`: a `SessionStore(max_sessions=10_000, ttl=3600, max_vault=100_000,
+  max_total=1_000_000)`. A conversation whose vault passes `max_vault` surrogates starts afresh;
+  past `max_total` in all, the least recently used vaults are wiped. Their tokens then stay
+  unrestored, but a client cannot grow memory without bound.
 
 ## Limits
 
-- Put compression (`GZipMiddleware`) outside this middleware; compressed bodies are left alone.
-- Streamed text, NDJSON and server-sent events are redacted line by line: a value split across
-  chunks is found, a value spanning a line break (a private key block) is not.
+- Request bodies are read as the application will read them: JSON from its bytes (UTF-8/16/32,
+  escapes decoded), text in its declared charset. Invalid JSON is refused with 400, and a charset
+  that does not keep ASCII as ASCII (UTF-16 text, EBCDIC) or does not match the body with 415.
+  Forms, multipart uploads, XML and WebSocket messages are not redacted.
+- Put compression (`GZipMiddleware`) outside this middleware; compressed responses are left
+  alone (compressed requests are refused with 415).
+- Streamed text, NDJSON and server-sent events are redacted one line (one event) at a time. A
+  value split across network chunks inside a line is found; a value split across lines or
+  events is not. LLM token streams send a few characters per event, so for a model's streamed
+  reply use `response=False` and `session.restore` (as in the example above), or redact the
+  assembled text, or call the model without streaming.

@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "redacto-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "redacto-python"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "pyo3",
  "redacto-core",

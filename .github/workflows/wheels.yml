@@ -1,8 +1,9 @@
 name: wheels
 
-# F12: build an abi3 wheel for every platform plus the sdist, then install each one into a clean
+# Build an abi3 wheel for every platform plus the sdist, then install each one into a clean
 # environment on a matching runner and run tests/wheel_smoke.py (import, redact, CLI round trip,
-# size <= 10 MB). Publishing to PyPI is F14; TestPyPI only by hand (workflow_dispatch).
+# size <= 10 MB). TestPyPI by hand (workflow_dispatch); PyPI on a v* tag, through the `pypi`
+# environment (trusted publishing, no token; give the environment required reviewers).
 on:
   push:
     branches: [main]
@@ -28,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -50,6 +53,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -63,6 +68,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: PyO3/maturin-action@v1
         with:
           target: x64
@@ -76,6 +83,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
@@ -104,6 +113,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -131,6 +142,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.wheel }}
@@ -150,6 +163,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -179,3 +194,22 @@ jobs:
         with:
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true
+
+  pypi:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, test-musl, test-sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: The tag must name the version being published
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls dist/redacto-"${TAG#v}".tar.gz
+      - uses: pypa/gh-action-pypi-publish@release/v1

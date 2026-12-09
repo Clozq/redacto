@@ -38,6 +38,7 @@ from redacto._redactor import Redactor
 from redacto._session import NoKeyWarning, Session, _key_for_process
 from redacto._web import (
     _JSON,
+    BodyRefusedError,
     LineStreamer,
     Operators,
     Rule,
@@ -47,6 +48,7 @@ from redacto._web import (
     _lines_scrub,
     _whole_scrub,
     pick_rule,
+    redact_request_body,
 )
 from redacto.integrations.logging import RedactingFilter as _BaseFilter
 
@@ -330,7 +332,7 @@ class RedactoMiddleware:
     ) -> HttpResponseBase | None:
         meta = request.META
         content_type = meta.get("CONTENT_TYPE") or ""
-        kind, charset = _kind(content_type) if content_type else (_JSON, "utf-8")
+        kind = _kind(content_type)[0] if content_type else _JSON
         if kind is None:
             return None
         encoding = (meta.get("HTTP_CONTENT_ENCODING") or "").strip().lower()
@@ -342,23 +344,16 @@ class RedactoMiddleware:
         declared = str(meta.get("CONTENT_LENGTH") or "").strip()
         if declared.isdigit() and int(declared) > max_body:
             return _refuse(413, "Request body too large")
-        if (not content_type and declared in ("", "0")) or getattr(
-            request, "_stream", None
-        ) is None:
-            return None  # no body to read
+        if declared == "0" or getattr(request, "_stream", None) is None:
+            return None  # no body to read (an untyped chunked body under ASGI is read)
         raw = request.read(max_body + 1)
         if len(raw) > max_body:
             return _refuse(413, "Request body too large")
-        body = raw
-        if raw:
-            untyped_binary = False
-            if not content_type:
-                try:
-                    raw.decode("utf-8")
-                except UnicodeDecodeError:  # untyped binary upload: not text, leave it
-                    untyped_binary = True
-            if not untyped_binary:
-                body = _encode(_whole_scrub(scrub, rule._paths, kind), charset)(raw)
+        try:
+            redacted = redact_request_body(raw, content_type, scrub, rule._paths)
+        except BodyRefusedError as refused:
+            return _refuse(refused.status, refused.detail)
+        body = raw if redacted is None else redacted  # None: untyped binary, left alone
         # Hand the view the new body as if it had never been read.
         request._body = body
         request._stream = io.BytesIO(body)

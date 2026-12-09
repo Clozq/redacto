@@ -18,13 +18,22 @@ Scrub = Callable[[str], str]
 Operators = Mapping[str, Mapping[str, Any]]
 
 
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def env_name_shown(name: str) -> str:
+    """How an environment variable's name may appear in an error: only if it looks like a name,
+    so a key passed by mistake where its variable's name belongs is never echoed."""
+    return repr(name) if _ENV_NAME.fullmatch(name) else "(a value that is not a variable name)"
+
+
 def key_from_env(key_env: str | None) -> str | None:
     """The key held by environment variable `key_env` (None when not asked for)."""
     if not key_env:
         return None
     key = os.environ.get(key_env)
     if not key:
-        raise ValueError(f"environment variable {key_env!r} is not set or empty")
+        raise ValueError(f"environment variable {env_name_shown(key_env)} is not set or empty")
     return key
 
 
@@ -200,17 +209,22 @@ def _header(headers: Iterable[tuple[bytes, bytes]], name: bytes) -> str | None:
     return None
 
 
+def _charset_param(content_type: str | None) -> str | None:
+    """The `charset` parameter of a Content-Type, if one is given."""
+    _, _, params = (content_type or "").partition(";")
+    for param in params.split(";"):
+        name, _, value = param.partition("=")
+        if name.strip().lower() == "charset" and value.strip():
+            return value.strip().strip('"')
+    return None
+
+
 def _kind(content_type: str | None) -> tuple[str | None, str]:
     """(body kind or None for "leave alone", charset)."""
     if not content_type:
         return None, "utf-8"
-    media, _, params = content_type.partition(";")
-    media = media.strip().lower()
-    charset = "utf-8"
-    for param in params.split(";"):
-        name, _, value = param.partition("=")
-        if name.strip().lower() == "charset" and value.strip():
-            charset = value.strip().strip('"')
+    media = content_type.partition(";")[0].strip().lower()
+    charset = _charset_param(content_type) or "utf-8"
     if media == "text/event-stream":
         return _SSE, charset
     if media in ("application/x-ndjson", "application/jsonl", "application/x-jsonlines"):
@@ -300,6 +314,88 @@ def _whole_scrub(scrub: Scrub, paths: list[Path] | None, kind: str) -> Callable[
 def _encode(scrubber: Callable[[str], str], charset: str) -> Callable[[bytes], bytes]:
     codec = _codec(charset)
     return lambda data: scrubber(data.decode(codec, "replace")).encode(codec, "replace")
+
+
+class BodyRefusedError(Exception):
+    """A request body that cannot be redacted safely: answer `status` and never pass it on."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+_ASCII_PROBE = 'Az09 @.:+-_{}[]"\\/\n'
+
+
+def _request_codec(charset: str) -> str:
+    """The codec of a request's declared text charset. It must be a text encoding that keeps
+    ASCII as ASCII (UTF-8, Latin-1...): in UTF-16 or EBCDIC the detectors would see nothing."""
+    try:
+        name = codecs.lookup(charset).name
+        same = _ASCII_PROBE.encode(name) == _ASCII_PROBE.encode("ascii")
+    except (LookupError, ValueError):
+        same = False
+    if not same:
+        raise BodyRefusedError(415, "Unsupported request charset")
+    return name
+
+
+def _request_json(raw: bytes, charset: str | None) -> tuple[Any, str]:
+    """(value, encoding) of a JSON request body, read the way frameworks read it: from the
+    bytes, the encoding detected (UTF-8/16/32, BOM) whatever the header says. A declared
+    charset must decode the bytes to the same text, or two parsers could see different data."""
+    try:
+        encoding = json.detect_encoding(raw)
+        text = raw.decode(encoding)
+    except UnicodeDecodeError:
+        raise BodyRefusedError(400, "Request body is not valid JSON") from None
+    if charset is not None:
+        try:
+            declared = raw.decode(codecs.lookup(charset).name)
+        except (LookupError, ValueError):
+            declared = None
+        if declared is None or declared.lstrip("\ufeff") != text.lstrip("\ufeff"):
+            raise BodyRefusedError(415, "Request body does not match its declared charset")
+    try:
+        return json.loads(text), encoding
+    except (ValueError, RecursionError):
+        raise BodyRefusedError(400, "Request body is not valid JSON") from None
+
+
+def redact_request_body(
+    raw: bytes, content_type: str | None, scrub: Scrub, paths: list[Path] | None
+) -> bytes | None:
+    """The redacted request body, or None to leave it as it is (an untyped binary upload).
+    Raises `BodyRefusedError` when it cannot be redacted safely: it never passes on unredacted.
+
+    JSON (and untyped bodies, which frameworks parse as JSON) is parsed from the bytes, so
+    escapes and UTF-16/32 are seen as the application will see them; invalid JSON is refused.
+    Text bodies need an ASCII-compatible charset and must decode cleanly."""
+    if not raw:
+        return raw
+    kind = _kind(content_type)[0] if content_type else _JSON
+    charset = _charset_param(content_type)
+    if kind == _JSON:
+        try:
+            value, encoding = _request_json(raw, charset)
+        except BodyRefusedError:
+            if content_type:
+                raise
+            try:  # untyped and not JSON: UTF-8 text is redacted, anything else is binary
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            return None if "\x00" in text else scrub(text).encode("utf-8")
+        return _dump(redact_json(value, scrub, paths)).encode(encoding)
+    if kind is None:
+        return None
+    codec = _request_codec(charset or "utf-8")
+    try:
+        text = raw.decode(codec)
+    except UnicodeDecodeError:
+        raise BodyRefusedError(400, f"Request body is not valid {codec}") from None
+    return _lines_scrub(scrub, paths, kind)(text).encode(codec)
 
 
 def pick_rule(rules: Sequence[Rule], exclude: Sequence[str], path: str, method: str) -> Rule | None:

@@ -25,6 +25,7 @@ from typing import IO, Any, NoReturn
 
 import redacto
 from redacto import Redactor, Session, VaultError
+from redacto._web import env_name_shown
 
 OK, IO_ERROR, BAD_CONFIG, BAD_KEY = 0, 1, 2, 3
 CHUNK = 1 << 20
@@ -109,7 +110,9 @@ def _env_key(name: str | None, what: str) -> bytes | None:
         text = os.environ.get(name)
         value = text.encode("utf-8", errors="surrogatepass") if text else None
     if not value:
-        raise CliError(BAD_KEY, f"{what}: environment variable {name} is unset or empty")
+        raise CliError(
+            BAD_KEY, f"{what}: environment variable {env_name_shown(name)} is unset or empty"
+        )
     return value
 
 

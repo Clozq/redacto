@@ -245,3 +245,14 @@ def test_broken_pipe_is_quiet(tmp_path: Path) -> None:
     back = cli("restore", "--vault", str(vault), "--vault-key-env", "REDACTO_VAULT_KEY",
                stdin=got.stdout)  # fmt: skip
     assert back.stdout == b"jane@example.com\n"  # the vault was still written
+
+
+def test_a_key_given_where_its_variable_name_belongs_is_never_echoed(tmp_path: Path) -> None:
+    mistaken = "FAKE secret key value 0123456789"
+    r = cli("redact", "--pseudonym", "--key-env", mistaken, stdin=b"x")
+    assert r.returncode == 3 and mistaken.encode() not in r.stderr
+    from redacto._web import key_from_env
+
+    with pytest.raises(ValueError) as caught:
+        key_from_env(mistaken)
+    assert mistaken not in str(caught.value)

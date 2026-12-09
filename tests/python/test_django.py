@@ -446,3 +446,20 @@ def test_django_upload_limit_still_applies(site: Client) -> None:
     with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=100):
         r = site.post("/echo", "x" * 200, content_type="text/plain")
     assert r.status_code == 413
+
+
+def test_request_json_read_as_django_reads_it(site: Client) -> None:
+    body = {"messages": [{"content": f"I am {EMAIL}"}]}
+    for encoding in ("utf-16-le", "utf-16", "utf-32"):
+        raw = json.dumps(body).encode(encoding)
+        r = site.generic("POST", "/echo", raw, content_type="application/json")
+        assert json.loads(r.content) == {"messages": [{"content": "I am <EMAIL_ADDRESS>"}]}
+    bad = site.post("/echo", f'{{"broken": "{EMAIL}"', content_type="application/json")
+    assert bad.status_code == 400 and EMAIL.encode() not in bad.content
+    ebcdic = json.dumps(body).encode("cp037")
+    r = site.generic("POST", "/echo", ebcdic, content_type="application/json; charset=cp037")
+    assert r.status_code in (400, 415) and EMAIL.encode() not in r.content
+    r = site.generic(
+        "POST", "/echo", f"to {EMAIL}".encode("utf-16"), content_type="text/plain; charset=utf-16"
+    )
+    assert r.status_code == 415
