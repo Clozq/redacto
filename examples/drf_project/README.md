@@ -3,9 +3,10 @@
 ```sh
 pip install 'redacto[drf]'
 export REDACTO_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-cd examples/drf_project
+# from this folder:
 python manage.py check          # reports a missing key or a bad REDACTO setting
-python manage.py migrate --run-syncdb && python manage.py runserver
+python manage.py migrate --run-syncdb
+python manage.py runserver
 ```
 
 - `GET /api/customers/`: names and emails come back as stable pseudonyms; staff get raw values

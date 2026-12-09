@@ -15,15 +15,22 @@ What it will do (v0.1):
 
 ## Use
 
+```sh
+pip install redacto
+```
+
 ```python
+import os
+import re
+
 import redacto
 
 r = redacto.redact(
     "Mail jane@example.com or call +1 212-555-0123",
     operators={"DEFAULT": {"type": "pseudonym"}},
-    key="your secret key",  # same key, same pseudonyms, in every process
+    key=os.environ["REDACTO_KEY"],  # same key, same pseudonyms, in every process
 )
-r.text  # 'Mail <EMAIL_ADDRESS_…> or call <PHONE_NUMBER_…>'
+assert re.fullmatch(r"Mail <EMAIL_ADDRESS_[0-9A-F]{8}> or call <PHONE_NUMBER_[0-9A-F]{8}>", r.text)
 ```
 
 ## Custom rules, dictionaries and allow-lists
@@ -32,7 +39,7 @@ Your own IDs, your own name lists, and values that must never be touched go in o
 (YAML needs `pip install "redacto[yaml]"`; JSON needs nothing). `redacto.config_schema()` returns its
 JSON Schema.
 
-```yaml
+```yaml redact-config.yaml
 version: 1
 rules:
   - name: customer id
@@ -48,10 +55,15 @@ operators:
 ```
 
 ```python
-redactor = redacto.Redactor.from_config("redact-config.yaml", key=secret)
-redactor.redact("CUST-123456 wrote to Ada Lovelace")
+import os
+
+import redacto
+
+redactor = redacto.Redactor.from_config("redact-config.yaml", key=os.environ["REDACTO_KEY"])
+text = redactor.redact("CUST-123456 wrote to Ada Lovelace").text
+assert re.fullmatch(r"<CUSTOMER_ID_[0-9A-F]{8}> wrote to <PERSON_[0-9A-F]{8}>", text)
 # Names from your own NER model get the same stable pseudonyms:
-redactor.redact(text, extra_spans=[("PERSON", 0, 12, 0.9)])
+redactor.redact("Ada Quill replied", extra_spans=[("PERSON", 0, 9, 0.9)])
 ```
 
 A full example is in `examples/redact-config.yaml`. Mistakes (a bad regex, an unknown operator or
@@ -63,8 +75,9 @@ entity, a misspelt key) fail when the config loads, naming the rule.
 import redacto
 
 redacto.redact_file("app.log", "app.redacted.log")  # 1 MiB at a time, GIL released
-for piece in redacto.redact_stream(chunks):  # str or bytes chunks, or a file object
-    sink.write(piece)
+with open("app.log", "rb") as chunks, open("app.clean.log", "wb") as sink:
+    for piece in redacto.redact_stream(chunks):  # str or bytes chunks, or a file object
+        sink.write(piece)
 ```
 
 The output is exactly what `redact` gives for the whole input, while only a bounded tail is held
@@ -106,7 +119,8 @@ used).
 
 `redact_batch(texts)` redacts many texts at once: detection runs in parallel (up to 8 threads, GIL
 released) and one session covers the batch, so the results equal a loop over `redact` with that
-session. On 100k short strings it is about 4x faster than the loop on 4 threads.
+session. On 100k short strings it is at least 3x faster than the loop on 4 threads (the batch
+benchmark fails below that).
 
 ```python
 results = redacto.redact_batch(["mail jane@example.com", "card 4111 1111 1111 1111"])
@@ -155,22 +169,23 @@ single route's return value. A runnable proxy is in `examples/fastapi_llm_proxy/
 ## Django and Django REST Framework
 
 ```python
-INSTALLED_APPS = [..., "rest_framework", "redacto.integrations.django"]
-MIDDLEWARE = [..., "redacto.integrations.django.RedactoMiddleware"]
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "rest_framework",
+    "redacto.integrations.django",
+]
+MIDDLEWARE = ["redacto.integrations.django.RedactoMiddleware"]
 REDACTO = {
     "OPERATORS": {"DEFAULT": {"type": "pseudonym"}},
     "KEY_ENV": "REDACTO_KEY",
     "RULES": [{"path": "/api/support/*", "methods": ["POST"], "response": False}],
     "UNMASK_PERMISSION": "rest_framework.permissions.IsAdminUser",
 }
-
-
-class CustomerSerializer(RedactingSerializerMixin, serializers.ModelSerializer):
-    class Meta:
-        model = Customer
-        fields = ["id", "name", "email"]
-        redact_fields = {"name": "PERSON", "email": None}  # output only; staff see raw values
 ```
+
+DRF serializers redact chosen fields in output with `RedactingSerializerMixin` and
+`Meta.redact_fields`; see [Django](docs/integrations/django.md) and [DRF](docs/integrations/drf.md).
 
 Also `RedactedCharField`, `RedactedEmailField`, `RedactingJSONRenderer` (every string in a
 response) and a `LOGGING` filter (`redacto.integrations.django.RedactingFilter`). `manage.py check`
@@ -220,6 +235,17 @@ range):
 scrubadub finds a card only when whitespace surrounds it, which most of this corpus's cards are
 not. The corpus uses formats redacto's detectors target, so its scores show coverage of those formats,
 not real-world recall; the results file lists this and the other caveats.
+
+## Documentation
+
+- Integrations: [FastAPI](docs/integrations/fastapi.md), [Django](docs/integrations/django.md),
+  [DRF](docs/integrations/drf.md), [logging](docs/integrations/logging.md),
+  [Polars](docs/integrations/polars.md), [pandas](docs/integrations/pandas.md),
+  [LangChain](docs/integrations/langchain.md), [LlamaIndex](docs/integrations/llamaindex.md)
+- [What redacto detects and what it misses](docs/detection.md)
+- [Moving from Presidio](docs/presidio-migration.md)
+- [Security notes](docs/security.md): keys, rotation, the vault, pseudonym guessing
+- [Benchmark](BENCHMARK.md): every number, with its machine, versions and caveats
 
 ## Install (development)
 

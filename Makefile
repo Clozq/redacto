@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python integrations bench-smoke bench-stream bench-batch bench bench-compare wheel-check wheels
+.PHONY: check rust python integrations bench-smoke bench-stream bench-batch bench bench-compare bench-report wheel-check wheels
 
 check: rust python
 
@@ -54,6 +54,11 @@ bench:
 bench-compare:
 	uv run --no-sync maturin develop --uv --release --quiet
 	uv run --no-sync $(BENCH_BASELINES) python bench/run.py --tools redacto,presidio,scrubadub --out bench/results/latest.json
+	uv run --no-sync python bench/report.py
+
+# BENCHMARK.md from the committed results (F13): every number on it comes from that file.
+bench-report:
+	uv run --no-sync python bench/report.py
 
 # Wheels (F12). `make wheel-check`: build this machine's wheel, install it into a fresh venv (no
 # index: the wheel has no dependencies) and run the smoke test there. `make wheels` (on a Mac):

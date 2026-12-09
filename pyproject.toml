@@ -69,7 +69,7 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "**
 line-length = 100
 target-version = "py311"
 # Build output (venvs made by `make wheel-check`) is not ours, git repository or not.
-extend-exclude = ["target"]
+extend-exclude = ["target", "docs/presidio-migration.md"]  # quotes Presidio verbatim
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM"]

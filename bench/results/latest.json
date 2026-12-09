@@ -17,7 +17,7 @@
   },
   "notes": [
     "The corpus is synthetic and written for this benchmark in formats redacto's built-in detectors target: redacto's scores show it covers those formats, not real-world recall.",
-    "Every value is from a reserved or test range (D-09). accuracy_unreserved leaves out UK drama numbers and SSN advertising-range values, which libphonenumber (Presidio, scrubadub) and python-stdnum (scrubadub) reject by design; with no SSN left, US_SSN is n/a there.",
+    "Every value is from a reserved or test range (the repo holds no real personal data). accuracy_unreserved leaves out UK drama numbers and SSN advertising-range values, which libphonenumber (Presidio, scrubadub) and python-stdnum (scrubadub) reject by design; with no SSN left, US_SSN is n/a there.",
     "Presidio regex-only: its predefined recognizers with a blank spaCy tokenizer, no NER model. Baselines are scored with only the shared entities enabled.",
     "scrubadub finds a card only when whitespace surrounds it (not after `=` or in a CSV field), which most of this corpus's cards are not.",
     "Speed is single-threaded, one call per document, unless the mode says otherwise. shared: every tool limited to the 6 (Presidio) or 4 (scrubadub) shared entities; analyze: each tool's default set; redact: pseudonyms, fresh session per pass; batch4: redact_batch on 4 threads; large: the whole corpus as one text. speed_ratio compares shared rates."

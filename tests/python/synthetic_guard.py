@@ -51,7 +51,9 @@ DOC_NETWORKS = [
 ]
 
 # Code and tests too: detector tests hold most sample values (D-09 covers code, tests, fixtures).
-FIXTURE_DIRS = ["crates", "bindings", "python", "tests", "examples", "bench"]
+FIXTURE_DIRS = ["crates", "bindings", "python", "tests", "examples", "bench", "docs"]
+# Published pages at the top of the repo hold examples too.
+ROOT_FILES = ["README.md", "BENCHMARK.md"]
 FIXTURE_SUFFIXES = {
     ".jsonl",
     ".json",
@@ -117,6 +119,7 @@ def fixture_files(root: Path) -> list[Path]:
         base = root / d
         if base.is_dir():
             out += [p for p in base.rglob("*") if p.is_file() and p.suffix in FIXTURE_SUFFIXES]
+    out += [root / name for name in ROOT_FILES if (root / name).is_file()]
     return sorted(out)
 
 

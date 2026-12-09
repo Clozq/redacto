@@ -74,7 +74,8 @@ MODES = {
 NOTES = [
     "The corpus is synthetic and written for this benchmark in formats redacto's built-in "
     "detectors target: redacto's scores show it covers those formats, not real-world recall.",
-    "Every value is from a reserved or test range (D-09). accuracy_unreserved leaves out UK drama "
+    "Every value is from a reserved or test range (the repo holds no real personal data). "
+    "accuracy_unreserved leaves out UK drama "
     "numbers and SSN advertising-range values, which libphonenumber (Presidio, scrubadub) and "
     "python-stdnum (scrubadub) reject by design; with no SSN left, US_SSN is n/a there.",
     "Presidio regex-only: its predefined recognizers with a blank spaCy tokenizer, no NER model. "

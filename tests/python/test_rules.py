@@ -205,7 +205,7 @@ def test_config_operators_and_token_apply_and_key_stays_hidden() -> None:
 # T6
 def _readme_yaml(root: Path) -> list[Any]:
     readme = (root / "README.md").read_text(encoding="utf-8")
-    return [yaml.safe_load(block) for block in re.findall(r"```yaml\n(.*?)```", readme, re.S)]
+    return [yaml.safe_load(block) for block in re.findall(r"```yaml[^\n]*\n(.*?)```", readme, re.S)]
 
 
 def test_documented_configs_validate_and_load(root: Path) -> None:
