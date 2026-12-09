@@ -7,7 +7,7 @@ from redacto import _core
 from redacto._config import config_schema
 from redacto._core import __version__, char_offset
 from redacto._redactor import Redactor, Span
-from redacto._session import NoKeyWarning, Session
+from redacto._session import NoKeyWarning, Session, VaultError
 from redacto._stream import Chunks, PathOrFile
 from redacto._stream import open_stream as _open_stream
 from redacto._stream import redact_file as _redact_file
@@ -120,6 +120,7 @@ __all__ = [
     "RedactResult",
     "Redactor",
     "Session",
+    "VaultError",
     "__version__",
     "analyze",
     "char_offset",

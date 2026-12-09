@@ -7,15 +7,24 @@
 //! release the GIL. Keys never appear in reprs or messages.
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
+use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyString};
 use redacto_core::{
-    AnalyzeOptions, Engine, Finding, Key, Operators, Session, StreamContext, StreamOptions,
-    StreamState, TokenStyle,
+    AnalyzeOptions, Engine, Finding, Key, Operators, RestoreState, Session, StreamContext,
+    StreamOptions, StreamState, TokenStyle,
 };
+
+create_exception!(
+    _core,
+    VaultError,
+    PyValueError,
+    "A vault blob could not be made or read (wrong key, damaged data, a conflicting token)."
+);
 
 /// The text of a Python string, with each lone surrogate code point replaced by one U+FFFD.
 /// (UTF-32 keeps code points apart; UTF-16 would join an adjacent high+low pair into one.)
@@ -188,11 +197,134 @@ impl PySession {
     }
 
     fn __len__(&self) -> usize {
-        self.inner.lock().map_or(0, |s| s.len())
+        let mut session = self.lock();
+        session.expire_at(Instant::now());
+        session.len()
+    }
+
+    /// Test hook: make the vault's first entry `seconds` older (no sleeping in tests).
+    fn backdate(&self, seconds: f64) -> PyResult<()> {
+        let by = Duration::try_from_secs_f64(seconds)
+            .map_err(|_| PyValueError::new_err("seconds must be a small non-negative number"))?;
+        self.lock().backdate(by);
+        Ok(())
     }
 
     fn __repr__(&self) -> String {
         format!("Session({} surrogates)", self.__len__())
+    }
+
+    /// `text` with every pseudonym token this session emitted turned back into its original.
+    fn restore(&self, py: Python<'_>, text: &Bound<'_, PyString>) -> PyResult<String> {
+        let text = text_of(text)?;
+        Ok(py.detach(|| self.lock().restore(&text)))
+    }
+
+    /// Wipe every surrogate and original.
+    fn forget(&self, py: Python<'_>) {
+        py.detach(|| self.lock().forget());
+    }
+
+    /// Wipe the vault this many seconds after its first entry (None: never).
+    #[pyo3(signature = (seconds=None))]
+    fn set_ttl(&self, seconds: Option<f64>) -> PyResult<()> {
+        let ttl = match seconds {
+            None => None,
+            Some(s) if s > 0.0 => Some(
+                Duration::try_from_secs_f64(s)
+                    .map_err(|_| PyValueError::new_err("ttl is too large"))?,
+            ),
+            Some(_) => {
+                return Err(PyValueError::new_err(
+                    "ttl must be a positive number of seconds",
+                ))
+            }
+        };
+        self.lock().set_ttl(ttl);
+        Ok(())
+    }
+
+    /// The vault, encrypted under `key`.
+    fn export_vault<'py>(&self, py: Python<'py>, key: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let blob = py
+            .detach(|| self.lock().export_vault(key))
+            .map_err(|e| VaultError::new_err(e.to_string()))?;
+        Ok(PyBytes::new(py, &blob))
+    }
+
+    /// Add a blob's entries; returns how many were new. On any error nothing is added.
+    fn import_vault(&self, py: Python<'_>, blob: &[u8], key: &[u8]) -> PyResult<usize> {
+        py.detach(|| self.lock().import_vault(blob, key))
+            .map_err(|e| VaultError::new_err(e.to_string()))
+    }
+
+    /// A restore stream over this session.
+    fn restore_stream(slf: Py<Self>) -> PyRestoreStream {
+        PyRestoreStream {
+            session: slf,
+            state: RestoreState::new(),
+            finished: false,
+        }
+    }
+}
+
+impl PySession {
+    fn lock(&self) -> MutexGuard<'_, Session> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Restores a stream: `feed` UTF-8 bytes, get back what is final; `finish` flushes. Output equals
+/// restoring the whole input at once. Feeding releases the GIL.
+#[pyclass(name = "RestoreStream", module = "redacto._core")]
+struct PyRestoreStream {
+    session: Py<PySession>,
+    state: RestoreState,
+    finished: bool,
+}
+
+impl PyRestoreStream {
+    fn run(&mut self, py: Python<'_>, data: Option<&[u8]>) -> PyResult<Vec<u8>> {
+        if self.finished {
+            return Err(PyValueError::new_err("this stream is finished"));
+        }
+        let session = self.session.get();
+        let state = &mut self.state;
+        let out = py.detach(|| {
+            let mut guard = session.lock();
+            match data {
+                Some(chunk) => state.feed(&mut guard, chunk),
+                None => state.finish(&mut guard),
+            }
+        });
+        if data.is_none() {
+            self.finished = true;
+        }
+        Ok(out)
+    }
+}
+
+#[pymethods]
+impl PyRestoreStream {
+    fn feed<'py>(&mut self, py: Python<'py>, data: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        let out = self.run(py, Some(data))?;
+        Ok(PyBytes::new(py, &out))
+    }
+
+    fn finish<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let out = self.run(py, None)?;
+        Ok(PyBytes::new(py, &out))
+    }
+
+    #[getter]
+    fn peak(&self) -> usize {
+        self.state.peak()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("RestoreStream(peak={} bytes)", self.state.peak())
     }
 }
 
@@ -465,6 +597,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySession>()?;
     m.add_class::<PyEngine>()?;
     m.add_class::<PyStream>()?;
+    m.add_class::<PyRestoreStream>()?;
+    m.add("VaultError", m.py().get_type::<VaultError>())?;
+    m.add("VAULT_MIN_KEY", redacto_core::VAULT_MIN_KEY)?;
     m.add("DEFAULT_BATCH", redacto_core::DEFAULT_BATCH)?;
     m.add_function(wrap_pyfunction!(char_offset, m)?)?;
     m.add_function(wrap_pyfunction!(entities, m)?)?;

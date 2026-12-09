@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use redacto_core::{AnalyzeOptions, Analyzer};
+use redacto_core::{redact, AnalyzeOptions, Analyzer, Key, Operators, Session, TokenStyle};
 
 /// A deterministic ~50 MB mixed log: about one in four lines carries a synthetic value.
 fn corpus(target: usize) -> Vec<u8> {
@@ -78,4 +78,34 @@ fn per_entity_throughput() {
         let mbps = hay.len() as f64 / start.elapsed().as_secs_f64() / 1e6;
         println!("{entity:16} {mbps:8.0} MB/s  {n} findings");
     }
+}
+
+#[test]
+#[ignore = "release-mode throughput check; run with make bench-smoke"]
+fn restore_throughput() {
+    let hay = corpus(50 * 1024 * 1024);
+    let text = std::str::from_utf8(&hay).expect("ascii corpus");
+    let mut session = Session::new(Key::derive(b"FAKE-bench"), TokenStyle::default()).expect("s");
+    for i in 0..1000 {
+        session.pseudonym("EMAIL_ADDRESS", &format!("user{i}@example.com"));
+    }
+    let analyzer = Analyzer::builtin();
+    let found = analyzer.analyze(&hay, &AnalyzeOptions::default());
+    let ops =
+        Operators::from_json(&serde_json::json!({"DEFAULT": {"type": "pseudonym"}})).expect("ops");
+    let red = redact(text, &found, &ops, &mut session).text;
+    session.restore(&red[..1024 * 1024]); // warm up, builds the finder
+    let start = Instant::now();
+    let back = session.restore(&red);
+    let mbps = red.len() as f64 / start.elapsed().as_secs_f64() / 1e6;
+    println!(
+        "restore: {mbps:.0} MB/s over {} MB, {} surrogates",
+        red.len() / 1_000_000,
+        session.len()
+    );
+    assert_eq!(back.len(), hay.len());
+    assert!(
+        mbps >= 200.0,
+        "restore {mbps:.0} MB/s is under the 200 MB/s target"
+    );
 }

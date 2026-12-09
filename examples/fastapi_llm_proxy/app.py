@@ -9,8 +9,8 @@ Run it (needs `pip install 'redacto[fastapi]' uvicorn`)::
     export REDACTO_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
     uvicorn app:app --app-dir examples/fastapi_llm_proxy
 
-Turning the tokens in the model's answer back into the real values needs the vault (F09); until
-then the answer comes back with its tokens.
+The conversation's session keeps a vault of the tokens it emitted, so the model's answer is
+restored before it goes back: the caller reads the real values, the model never saw them.
 """
 
 import os
@@ -28,7 +28,7 @@ app.add_middleware(
             "/v1/chat/completions",
             methods=["POST"],
             fields=["messages.*.content"],
-            response=False,  # the model's answer holds tokens, not personal data
+            response=False,  # the answer is restored below, so it must not be re-redacted
         )
     ],
     operators={"DEFAULT": {"type": "pseudonym"}},
@@ -46,8 +46,7 @@ def fake_llm(messages: list[dict[str, Any]]) -> str:
 async def chat(
     body: dict[str, Any], session: Annotated[Session, Depends(redacto_session)]
 ) -> dict[str, Any]:
-    answer = fake_llm(body.get("messages", []))
-    # F09: answer = session.restore(answer) puts the real values back for the caller.
+    answer = session.restore(fake_llm(body.get("messages", [])))
     return {
         "choices": [{"message": {"role": "assistant", "content": answer}}],
         "redacto": {"surrogates_in_conversation": len(session)},

@@ -74,6 +74,34 @@ matches running past 1 MiB may be cut). A 1 GiB log
 streams with under 64 MiB of extra memory. `line_mode=True` cuts after newlines with no tail: faster
 for logs, but a value spanning lines (a private key block) can be missed at a batch boundary.
 
+## Restore and the vault
+
+A session remembers each pseudonym token it emitted, so an LLM's reply can be turned back into the
+user's words. The model only ever sees tokens:
+
+```python
+import redacto
+
+session = redacto.Session(key="FAKE-key-from-your-secret-store")
+prompt = redacto.redact(
+    "Email jane@example.com about it", operators={"DEFAULT": {"type": "pseudonym"}}, session=session
+).text
+reply = f"Done: I wrote to {prompt.split()[1]}."  # what the model sends back
+assert session.restore(reply) == "Done: I wrote to jane@example.com."
+```
+
+`session.restore_stream(chunks)` does the same for a streamed reply, with tokens split across chunks
+at any position. Tokens the session never emitted stay as they are. Variants of one value
+(`Jane@Example.com`, `jane@example.com`) share a token and restore to the first spelling seen.
+
+The vault lives in memory. To keep a conversation across processes, `session.export_vault(key)`
+gives one encrypted blob (XChaCha20-Poly1305, a fresh random nonce each time, a key of at least 16
+bytes: use a dedicated high-entropy secret, not a password and not the pseudonym key). Store it where you like, for example Redis with
+an expiry, and `session.import_vault(blob, key)` it back. A wrong key or damaged blob raises
+`redacto.VaultError` and adds nothing. `session.forget()` wipes the vault now;
+`Session(..., ttl=3600)` wipes it an hour after its first entry (checked when the session is next
+used).
+
 ## FastAPI and Starlette
 
 ```python

@@ -1,22 +1,35 @@
 //! A session remembers every surrogate it emitted, so one value keeps one surrogate, two values
-//! never share one, and (F09) surrogates can be turned back into originals.
+//! never share one, and its pseudonym tokens can be turned back into originals (the vault).
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use aho_corasick::{AhoCorasick, MatchKind};
+use zeroize::Zeroize;
 
 use crate::pseudonym::{normalize, Domain, Key, TokenStyle};
 use crate::synthetic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
+pub(crate) enum Kind {
     Pseudonym,
     Synthetic,
 }
 
 #[derive(Clone)]
-struct Origin {
-    entity: String,
-    normalized: String,
-    original: String,
+pub(crate) struct Origin {
+    pub(crate) kind: Kind,
+    pub(crate) entity: String,
+    pub(crate) normalized: String,
+    pub(crate) original: String,
+}
+
+/// Finds this session's pseudonym tokens in text: leftmost, longest first.
+pub(crate) struct Restorer {
+    pub(crate) finder: AhoCorasick,
+    pub(crate) tokens: Vec<String>,
+    pub(crate) longest: usize,
 }
 
 /// Surrogate bookkeeping for one conversation, request or batch. Not shared between threads
@@ -27,11 +40,20 @@ pub struct Session {
     style: TokenStyle,
     forward: HashMap<(Kind, String, String), String>,
     reverse: HashMap<String, Origin>,
+    restorer: Option<Arc<Restorer>>,
+    ttl: Option<Duration>,
+    since: Option<Instant>,
 }
 
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Session({} surrogates)", self.reverse.len())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -46,14 +68,153 @@ impl Session {
             style,
             forward: HashMap::new(),
             reverse: HashMap::new(),
+            restorer: None,
+            ttl: None,
+            since: None,
         })
+    }
+
+    /// Wipe the vault this long after its first entry since the last wipe (None: never).
+    pub fn set_ttl(&mut self, ttl: Option<Duration>) {
+        self.ttl = ttl;
+    }
+
+    /// Wipe every surrogate and original (zeroed in memory). Tokens restored later stay as they
+    /// are; new pseudonyms are the same as before, since they come from the key.
+    pub fn forget(&mut self) {
+        self.wipe();
+    }
+
+    fn wipe(&mut self) {
+        for (_, mut origin) in self.reverse.drain() {
+            origin.normalized.zeroize();
+            origin.original.zeroize();
+        }
+        for ((_, _, mut normalized), _) in self.forward.drain() {
+            normalized.zeroize();
+        }
+        self.restorer = None;
+        self.since = None;
+    }
+
+    /// Forget everything if the TTL has run out by now.
+    pub(crate) fn expire(&mut self) {
+        self.expire_at(Instant::now());
+    }
+
+    /// Test hook: make the vault's first entry `by` older, as if that much time had passed.
+    #[doc(hidden)]
+    pub fn backdate(&mut self, by: Duration) {
+        self.since = self.since.map(|t| t.checked_sub(by).unwrap_or(t));
+    }
+
+    /// Forget everything if the TTL has run out by `now` (tests pass a later instant instead of
+    /// sleeping). Every call that reads or adds entries checks this first.
+    pub fn expire_at(&mut self, now: Instant) {
+        if let (Some(ttl), Some(since)) = (self.ttl, self.since) {
+            if now.saturating_duration_since(since) >= ttl {
+                self.wipe();
+            }
+        }
+    }
+
+    /// Replace every pseudonym token this session emitted with its original; anything else,
+    /// including tokens it never emitted, stays as it is.
+    pub fn restore(&mut self, text: &str) -> String {
+        let out = self.restore_bytes(text.as_bytes(), text.len()).0;
+        String::from_utf8(out).expect("tokens and originals are whole UTF-8 strings")
+    }
+
+    /// Restore `hay` from its start through every token that starts before `cut`; returns the
+    /// output and how many input bytes it covers (`cut`, or the end of a token crossing it).
+    pub(crate) fn restore_bytes(&mut self, hay: &[u8], cut: usize) -> (Vec<u8>, usize) {
+        let mut out = Vec::with_capacity(hay.len());
+        let Some(restorer) = self.restorer() else {
+            out.extend_from_slice(&hay[..cut]);
+            return (out, cut);
+        };
+        let mut done = 0;
+        for m in restorer.finder.find_iter(hay) {
+            if m.start() >= cut {
+                break;
+            }
+            out.extend_from_slice(&hay[done..m.start()]);
+            let token = &restorer.tokens[m.pattern().as_usize()];
+            let original = &self.reverse[token.as_str()].original;
+            out.extend_from_slice(original.as_bytes());
+            done = m.end();
+        }
+        let end = done.max(cut);
+        out.extend_from_slice(&hay[done..end]);
+        (out, end)
+    }
+
+    /// The token finder, built when first needed after the vault changes; None when empty.
+    pub(crate) fn restorer(&mut self) -> Option<Arc<Restorer>> {
+        self.expire();
+        if self.restorer.is_none() {
+            let tokens: Vec<String> = self
+                .reverse
+                .iter()
+                .filter(|(_, o)| o.kind == Kind::Pseudonym)
+                .map(|(t, _)| t.clone())
+                .collect();
+            if tokens.is_empty() {
+                return None;
+            }
+            let finder = AhoCorasick::builder()
+                .match_kind(MatchKind::LeftmostLongest)
+                .build(&tokens)
+                .expect("a few thousand literal tokens always build");
+            let longest = tokens.iter().map(String::len).max().unwrap_or(0);
+            self.restorer = Some(Arc::new(Restorer {
+                finder,
+                tokens,
+                longest,
+            }));
+        }
+        self.restorer.clone()
+    }
+
+    /// Every vault entry, for export.
+    pub(crate) fn entries(&mut self) -> impl Iterator<Item = (&str, &Origin)> {
+        self.expire();
+        self.reverse.iter().map(|(t, o)| (t.as_str(), o))
+    }
+
+    /// Whether `origin` can take `token` (free, or already its own).
+    pub(crate) fn fits(&self, token: &str, origin: &Origin) -> bool {
+        self.reverse.get(token).is_none_or(|o| {
+            o.kind == origin.kind && o.entity == origin.entity && o.normalized == origin.normalized
+        })
+    }
+
+    /// Add an imported entry the caller checked with `fits`; true when it was new.
+    pub(crate) fn insert(&mut self, token: &str, mut origin: Origin) -> bool {
+        if self.reverse.contains_key(token) {
+            origin.normalized.zeroize();
+            origin.original.zeroize();
+            return false;
+        }
+        self.forward
+            .entry((
+                origin.kind,
+                origin.entity.clone(),
+                origin.normalized.clone(),
+            ))
+            .or_insert_with(|| token.to_string());
+        self.reverse.insert(token.to_string(), origin);
+        self.restorer = None;
+        self.since.get_or_insert_with(Instant::now);
+        true
     }
 
     pub(crate) fn key(&self) -> &Key {
         &self.key
     }
 
-    /// Number of surrogates emitted so far.
+    /// Number of surrogates held (the caller checks the TTL first with `expire_at` if it wants
+    /// an up-to-date count).
     pub fn len(&self) -> usize {
         self.reverse.len()
     }
@@ -88,9 +249,12 @@ impl Session {
         original: &str,
         surrogate: &str,
     ) {
+        self.restorer = None;
+        self.since.get_or_insert_with(Instant::now);
         self.reverse
             .entry(surrogate.to_string())
             .or_insert_with(|| Origin {
+                kind,
                 entity: entity.to_string(),
                 normalized: normalized.clone(),
                 original: original.to_string(),
@@ -103,6 +267,7 @@ impl Session {
 
     /// The pseudonym token for `original`; lengthened by 2 hex digits while another value holds it.
     pub fn pseudonym(&mut self, entity: &str, original: &str) -> String {
+        self.expire();
         let normalized = normalize(entity, original);
         let k = (Kind::Pseudonym, entity.to_string(), normalized.clone());
         if let Some(s) = self.forward.get(&k) {
@@ -122,6 +287,7 @@ impl Session {
     /// A format-preserving fake for `original`, or its pseudonym when there is no synthetic form
     /// or every re-roll collides.
     pub fn synthetic(&mut self, entity: &str, original: &str) -> String {
+        self.expire();
         let normalized = normalize(entity, original);
         let k = (Kind::Synthetic, entity.to_string(), normalized.clone());
         if let Some(s) = self.forward.get(&k) {

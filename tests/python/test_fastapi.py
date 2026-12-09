@@ -413,7 +413,7 @@ def test_redacts_with_starlette_alone() -> None:
     assert TestClient(app).get("/").json() == {"m": "<EMAIL_ADDRESS>"}
 
 
-def test_t5_llm_proxy_example_keeps_values_from_the_model(
+def test_t5_llm_proxy_example_keeps_values_from_the_model_and_restores_the_answer(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("REDACTO_KEY", KEY)
@@ -439,6 +439,7 @@ def test_t5_llm_proxy_example_keeps_values_from_the_model(
     assert prompts and all(EMAIL not in p for p in prompts)
     assert prompts[0] == prompts[1] and "<EMAIL_ADDRESS_" in prompts[0]
     assert first["choices"] == second["choices"]
+    assert first["choices"][0]["message"]["content"] == f"You said: Email {EMAIL} please"
     assert second["redacto"]["surrogates_in_conversation"] == 1
 
 

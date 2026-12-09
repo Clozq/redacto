@@ -21,6 +21,7 @@ RUNNERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "presidio_analyze": lambda i: _presidio_analyze(i),
     "presidio_anonymize": lambda i: _presidio_anonymize(i),
     "logging_filter": lambda i: _logging_filter(i),
+    "session_restore": lambda i: _session_restore(i),
     "analyze_config": lambda i: [
         [r.entity_type, r.start, r.end, r.score]
         for r in redacto.Redactor(i["config"]).analyze(
@@ -39,6 +40,25 @@ def _result(r: Any) -> dict[str, Any]:
 
 def _pieces(text: str, size: int = 3) -> list[str]:
     return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+VAULT_KEY = "FAKE-golden-vault-key"
+
+
+def _session_restore(i: dict[str, Any]) -> str:
+    session = redacto.Session(i["key"])
+    redacto.redact(i["text"], operators={"DEFAULT": {"type": "pseudonym"}}, session=session)
+    restored = session.restore(i["reply"])
+    # Streams, bytes and a vault carried to a fresh session all give the same text.
+    assert "".join(session.restore_stream(_pieces(i["reply"], 1))) == restored
+    raw = i["reply"].encode()
+    assert b"".join(session.restore_stream([raw[:5], raw[5:]])) == restored.encode()
+    fresh = redacto.Session(i["key"])
+    assert fresh.import_vault(session.export_vault(VAULT_KEY), VAULT_KEY) == session.vault_size
+    assert fresh.restore(i["reply"]) == restored
+    session.forget()
+    assert session.restore(i["reply"]) == i["reply"] and session.vault_size == 0
+    return restored
 
 
 def _redactor_redact(i: dict[str, Any]) -> dict[str, Any]:

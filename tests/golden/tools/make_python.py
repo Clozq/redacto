@@ -1,8 +1,9 @@
 """Source of truth for `tests/golden/python/api_cases.jsonl`: the Python-only API.
 
-Covers `Redactor` (from_config, session, redact), the Presidio compat engines and the logging
-filter. Spans are located by substring, replacements come from `make_redact.replacement` (the
-independent blake3 formula) or are written out by hand; nothing is computed by running redacto.
+Covers `Redactor` (from_config, session, redact), `Session` restore and vault, the Presidio
+compat engines and the logging filter. Spans are located by substring, replacements come from
+`make_redact.replacement` (the independent blake3 formula) or are written out by hand; nothing
+is computed by running redacto.
 The Rust runner never reads this folder. Regenerate with
 `uv run python tests/golden/tools/make_python.py`; a test checks the committed file matches.
 All values are synthetic (D-09).
@@ -40,6 +41,16 @@ REDACTOR: list[tuple[dict[str, Any], str, dict[str, Any], list[tuple[str, str]]]
         {"EMAIL_ADDRESS": {"type": "replace", "new_value": "[email]"}},
         [("EMAIL_ADDRESS", "jane@example.com")],
     ),
+]
+
+# (text redacted with pseudonyms, [(entity, value)] it holds, reply with {0}.. for their tokens)
+RESTORE: list[tuple[str, list[tuple[str, str]], str]] = [
+    (
+        "Mail jane@example.com, card 4111 1111 1111 1111",
+        [("EMAIL_ADDRESS", "jane@example.com"), ("CREDIT_CARD", "4111 1111 1111 1111")],
+        "I wrote to {0} and charged {1}; {0} replied. <EMAIL_ADDRESS_00000000> is unknown.",
+    ),
+    ("Ünï at 203.0.113.9", [("IP_ADDRESS", "203.0.113.9")], "Host {0}{0} ok"),
 ]
 
 # (text, options, [(entity, substring, score)])
@@ -159,6 +170,12 @@ def redactor_case(config: Any, text: str, ops: Any, found: Any) -> dict[str, Any
 
 def render() -> str:
     cases: list[dict[str, Any]] = [redactor_case(*c) for c in REDACTOR]
+    pseudonym = {"type": "pseudonym"}
+    for text, values, reply in RESTORE:
+        tokens = [make_redact.replacement(pseudonym, e, v, KEY, 8) for e, v in values]
+        restored = reply.format(*(v for _, v in values))
+        inp = {"key": KEY, "text": text, "reply": reply.format(*tokens)}
+        cases.append({"fn": "session_restore", "input": inp, "expected": restored})
     for text, options, found in PRESIDIO_ANALYZE:
         located = spans(text, [(e, v) for e, v, _ in found])
         expected = [
