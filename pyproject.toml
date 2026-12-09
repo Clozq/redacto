@@ -19,6 +19,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+redacto = "redacto.cli:main"
+
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.110"]
 django = ["django>=4.2"]
@@ -65,6 +68,8 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "**
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Build output (venvs made by `make wheel-check`) is not ours, git repository or not.
+extend-exclude = ["target"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM"]

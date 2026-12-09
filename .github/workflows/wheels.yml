@@ -1,0 +1,181 @@
+name: wheels
+
+# F12: build an abi3 wheel for every platform plus the sdist, then install each one into a clean
+# environment on a matching runner and run tests/wheel_smoke.py (import, redact, CLI round trip,
+# size <= 10 MB). Publishing to PyPI is F14; TestPyPI only by hand (workflow_dispatch).
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      testpypi:
+        description: Upload the built files to TestPyPI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+        libc: [manylinux2014, musllinux_1_2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.libc }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux-${{ matrix.target }}-${{ matrix.libc }}
+          path: dist
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64
+          - runner: macos-14
+            target: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-${{ matrix.target }}
+          path: dist
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows-x64
+          path: dist
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+  # Each wheel on a runner of its own platform, on the oldest and newest supported Python.
+  test:
+    needs: [linux, macos, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {runner: ubuntu-latest, wheel: wheel-linux-x86_64-manylinux2014}
+          - {runner: ubuntu-24.04-arm, wheel: wheel-linux-aarch64-manylinux2014}
+          - {runner: macos-15-intel, wheel: wheel-macos-x86_64}
+          - {runner: macos-14, wheel: wheel-macos-aarch64}
+          - {runner: windows-latest, wheel: wheel-windows-x64}
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.platform.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.platform.wheel }}
+          path: dist
+      - name: Install into a clean venv and smoke-test
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ "$RUNNER_OS" = Windows ]; then py="$RUNNER_TEMP/venv/Scripts/python"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          "$py" -m pip install --no-index --find-links dist redacto
+          "$py" -I tests/wheel_smoke.py dist/*
+
+  # musl wheels in Alpine (Python 3.11 and 3.13), on x64 and on a native arm64 runner. Checkout
+  # and download run on the host: JavaScript actions cannot run inside Alpine on arm64.
+  test-musl:
+    needs: [linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-latest, wheel: wheel-linux-x86_64-musllinux_1_2}
+          - {runner: ubuntu-24.04-arm, wheel: wheel-linux-aarch64-musllinux_1_2}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.wheel }}
+          path: dist
+      - name: Install into a clean venv in Alpine and smoke-test
+        run: |
+          for v in 3.11 3.13; do
+            docker run --rm -v "$PWD:/w" -w /w "python:$v-alpine" sh -euc '
+              python -m venv /tmp/venv
+              /tmp/venv/bin/python -m pip install --no-index --find-links dist redacto
+              /tmp/venv/bin/python -I tests/wheel_smoke.py dist/*'
+          done
+
+  # The sdist builds from source (the runner has Rust) and passes the same smoke test.
+  test-sdist:
+    needs: [sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
+      - name: Build from the sdist in a clean venv and smoke-test
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.tar.gz
+          "$RUNNER_TEMP/venv/bin/python" -I tests/wheel_smoke.py dist/*
+
+  testpypi:
+    if: github.event_name == 'workflow_dispatch' && inputs.testpypi
+    needs: [test, test-musl, test-sdist]
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true

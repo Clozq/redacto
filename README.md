@@ -176,6 +176,27 @@ Also `RedactedCharField`, `RedactedEmailField`, `RedactingJSONRenderer` (every s
 response) and a `LOGGING` filter (`redacto.integrations.django.RedactingFilter`). `manage.py check`
 reports a missing key or a bad config. A runnable project is in `examples/drf_project/`.
 
+## Command line
+
+The package installs a `redacto` command (also `python -m redacto`):
+
+```sh
+redacto analyze app.log                         # one JSON line per finding (values hidden)
+cat app.log | redacto redact --config rules.yaml > clean.log   # streamed, constant memory
+redacto redact --pseudonym --key-env REDACTO_KEY \
+    --vault run.vault --vault-key-env REDACTO_VAULT_KEY chat.txt > safe.txt
+redacto restore --vault run.vault --vault-key-env REDACTO_VAULT_KEY reply.txt
+```
+
+Keys come from the environment variables you name, never from arguments, so they stay out of
+shell history. `redact --vault` writes the encrypted vault when the run ends (also when it stops
+early, so every pseudonym written stays restorable), adding to an existing one; `restore` reads
+it. The vault file is owner-only on Linux and macOS; on Windows it takes its folder's
+permissions. Redaction streams in constant memory, except that pseudonyms keep one entry per
+distinct value for the run. `analyze --show-values` adds each value to its line.
+Exit codes: 0 ok, 1 input or output error, 2 bad usage or bad config, 3 bad key (variable unset,
+vault key under 16 bytes, wrong vault key or damaged vault).
+
 ## Benchmarks
 
 `make bench-compare` generates a seeded synthetic corpus (20,000 logs, chat lines, CSV rows and

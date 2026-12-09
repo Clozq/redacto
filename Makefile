@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python integrations bench-smoke bench-stream bench-batch bench bench-compare
+.PHONY: check rust python integrations bench-smoke bench-stream bench-batch bench bench-compare wheel-check wheels
 
 check: rust python
 
@@ -54,3 +54,36 @@ bench:
 bench-compare:
 	uv run --no-sync maturin develop --uv --release --quiet
 	uv run --no-sync $(BENCH_BASELINES) python bench/run.py --tools redacto,presidio,scrubadub --out bench/results/latest.json
+
+# Wheels (F12). `make wheel-check`: build this machine's wheel, install it into a fresh venv (no
+# index: the wheel has no dependencies) and run the smoke test there. `make wheels` (on a Mac):
+# macOS arm64/x64 and Linux x64/arm64 glibc + musl wheels (cross-linked with zig) plus the sdist,
+# every size checked, and the x64 macOS wheel smoke-tested under Rosetta. CI builds and tests
+# every platform, Windows included, on matching runners (.github/workflows/wheels.yml).
+LINUX_TARGETS = x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+
+wheel-check:
+	rm -rf target/wheels-host target/smoke-venv
+	uv run --no-sync maturin build --release --quiet --out target/wheels-host
+	uv venv --quiet --python 3.11 target/smoke-venv
+	uv pip install --quiet --no-index --python target/smoke-venv target/wheels-host/*.whl
+	target/smoke-venv/bin/python -I tests/wheel_smoke.py target/wheels-host/*.whl
+
+wheels:
+	rm -rf target/wheels target/smoke-x64 target/uv-python
+	rustup target add x86_64-apple-darwin $(LINUX_TARGETS)
+	uv run --no-sync maturin build --release --quiet --target aarch64-apple-darwin --out target/wheels
+	uv run --no-sync maturin build --release --quiet --target x86_64-apple-darwin --out target/wheels
+	for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do \
+	  uv run --no-sync --with ziglang maturin build --release --quiet --zig --target $$t \
+	    --compatibility manylinux2014 --out target/wheels || exit 1; done
+	for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do \
+	  uv run --no-sync --with ziglang maturin build --release --quiet --zig --target $$t \
+	    --compatibility musllinux_1_2 --out target/wheels || exit 1; done
+	uv run --no-sync maturin sdist --out target/wheels
+	ls -l target/wheels
+	# The x64 interpreter lives under target/ only, so uv never offers it for the project.
+	UV_PYTHON_INSTALL_DIR=target/uv-python uv venv --quiet --python cpython-3.11-macos-x86_64 target/smoke-x64
+	uv pip install --quiet --no-index --python target/smoke-x64 target/wheels/*macosx*x86_64.whl
+	arch -x86_64 target/smoke-x64/bin/python -I tests/wheel_smoke.py target/wheels/*
+	rm -rf target/smoke-x64 target/uv-python
