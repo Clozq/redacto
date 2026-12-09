@@ -70,6 +70,11 @@ pub(crate) fn resolve(mut candidates: Vec<(Finding, usize)>, hay: &[u8]) -> Vec<
         furthest = furthest.max(f.end);
         outside
     });
+    // Nothing left overlaps (the usual case): ranking would keep every candidate as it is.
+    let nonempty = candidates.iter().all(|(f, _)| f.start < f.end);
+    if nonempty && candidates.windows(2).all(|w| w[0].0.end <= w[1].0.start) {
+        return candidates.into_iter().map(|(f, _)| f).collect();
+    }
     candidates.sort_by(rank);
     // Taken spans keyed by start; they never overlap each other.
     let mut taken: BTreeMap<usize, Finding> = BTreeMap::new();

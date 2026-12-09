@@ -176,6 +176,30 @@ Also `RedactedCharField`, `RedactedEmailField`, `RedactingJSONRenderer` (every s
 response) and a `LOGGING` filter (`redacto.integrations.django.RedactingFilter`). `manage.py check`
 reports a missing key or a bad config. A runnable project is in `examples/drf_project/`.
 
+## Benchmarks
+
+`make bench-compare` generates a seeded synthetic corpus (20,000 logs, chat lines, CSV rows and
+code snippets; every value from a test or reserved range), scores redacto, Presidio (pattern
+recognizers, no NER model) and scrubadub per entity, and writes every number to
+[bench/results/latest.json](bench/results/latest.json) with the machine and tool versions.
+`make bench` reruns redacto alone and fails if accuracy or speed drop below the committed results.
+
+On an Apple M3 Ultra, one call per document, each tool limited to the entities they share:
+redacto 34 MB/s, Presidio 0.12 MB/s, scrubadub 0.81 MB/s (redacto with all 10 entity types:
+36 MB/s). Overlap F1 on the entities all three share, leaving out values from reserved ranges
+that libphonenumber and python-stdnum reject by design (UK drama numbers, the SSN advertising
+range):
+
+| Entity | redacto | Presidio | scrubadub |
+|---|---|---|---|
+| EMAIL_ADDRESS | 1.00 | 0.97 | 0.94 |
+| PHONE_NUMBER | 1.00 | 0.82 | 0.95 |
+| CREDIT_CARD | 1.00 | 1.00 | 0.14 |
+
+scrubadub finds a card only when whitespace surrounds it, which most of this corpus's cards are
+not. The corpus uses formats redacto's detectors target, so its scores show coverage of those formats,
+not real-world recall; the results file lists this and the other caveats.
+
 ## Install (development)
 
 ```sh

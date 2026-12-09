@@ -70,14 +70,19 @@ target-version = "py311"
 select = ["E", "F", "W", "I", "B", "UP", "N", "SIM"]
 
 [tool.mypy]
-files = ["python", "tests/python", "tests/typing"]
-mypy_path = "python:tests/python:tests/typing"
+files = ["python", "tests/python", "tests/typing", "bench/corpus.py", "bench/score.py", "bench/gate.py", "bench/run.py"]
+mypy_path = "python:tests/python:tests/typing:bench"
 explicit_package_bases = true
 strict = true
 
 [[tool.mypy.overrides]]
 # Integration modules bind optional frameworks at import time; Django and DRF ship no types.
 module = ["redacto.integrations.*", "test_django"]
+disable_error_code = ["import-not-found", "import-untyped"]
+
+[[tool.mypy.overrides]]
+# The benchmark's baselines (Presidio, spaCy, scrubadub) are installed only for `make bench-compare`.
+module = ["run"]
 disable_error_code = ["import-not-found", "import-untyped"]
 
 [tool.pytest.ini_options]

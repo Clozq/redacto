@@ -1,0 +1,884 @@
+{
+  "schema": 1,
+  "generated": "2026-12-09",
+  "machine": {
+    "cpu": "Apple M3 Ultra",
+    "cpus": 28,
+    "os": "macOS 26.5.1",
+    "arch": "arm64",
+    "python": "3.11.14"
+  },
+  "fingerprint": "Apple M3 Ultra / 28 CPUs / arm64",
+  "corpus": {
+    "seed": 42,
+    "docs": 20000,
+    "bytes": 3801275,
+    "sha256": "dbf61f3e9a506423dac7cdacdf5843418f67f44dd79ba50a0b2e24a67e9bf72a"
+  },
+  "notes": [
+    "The corpus is synthetic and written for this benchmark in formats redacto's built-in detectors target: redacto's scores show it covers those formats, not real-world recall.",
+    "Every value is from a reserved or test range (D-09). accuracy_unreserved leaves out UK drama numbers and SSN advertising-range values, which libphonenumber (Presidio, scrubadub) and python-stdnum (scrubadub) reject by design; with no SSN left, US_SSN is n/a there.",
+    "Presidio regex-only: its predefined recognizers with a blank spaCy tokenizer, no NER model. Baselines are scored with only the shared entities enabled.",
+    "scrubadub finds a card only when whitespace surrounds it (not after `=` or in a CSV field), which most of this corpus's cards are not.",
+    "Speed is single-threaded, one call per document, unless the mode says otherwise. shared: every tool limited to the 6 (Presidio) or 4 (scrubadub) shared entities; analyze: each tool's default set; redact: pseudonyms, fresh session per pass; batch4: redact_batch on 4 threads; large: the whole corpus as one text. speed_ratio compares shared rates."
+  ],
+  "tools": {
+    "redacto": {
+      "versions": {
+        "redacto": "0.0.1"
+      },
+      "supported": [
+        "EMAIL_ADDRESS",
+        "PHONE_NUMBER",
+        "CREDIT_CARD",
+        "US_SSN",
+        "IBAN_CODE",
+        "IP_ADDRESS",
+        "API_KEY",
+        "JWT",
+        "PRIVATE_KEY",
+        "URL_CREDENTIALS"
+      ],
+      "speed_sample_docs": 20000,
+      "accuracy": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6573,
+            "predicted": 6573
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6573,
+            "predicted": 6573
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6603,
+            "predicted": 6603
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6603,
+            "predicted": 6603
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          }
+        },
+        "US_SSN": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2612,
+            "predicted": 2612
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2612,
+            "predicted": 2612
+          }
+        },
+        "IBAN_CODE": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          }
+        },
+        "IP_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          }
+        },
+        "API_KEY": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2924,
+            "predicted": 2924
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2924,
+            "predicted": 2924
+          }
+        },
+        "JWT": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 502,
+            "predicted": 502
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 502,
+            "predicted": 502
+          }
+        },
+        "PRIVATE_KEY": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 509,
+            "predicted": 509
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 509,
+            "predicted": 509
+          }
+        },
+        "URL_CREDENTIALS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 474,
+            "predicted": 474
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 474,
+            "predicted": 474
+          }
+        }
+      },
+      "accuracy_unreserved": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6573,
+            "predicted": 6573
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 6573,
+            "predicted": 6573
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4995,
+            "predicted": 4995
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4995,
+            "predicted": 4995
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          }
+        },
+        "US_SSN": {
+          "strict": null,
+          "overlap": null
+        },
+        "IBAN_CODE": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          }
+        },
+        "IP_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          }
+        },
+        "API_KEY": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2924,
+            "predicted": 2924
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2924,
+            "predicted": 2924
+          }
+        },
+        "JWT": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 502,
+            "predicted": 502
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 502,
+            "predicted": 502
+          }
+        },
+        "PRIVATE_KEY": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 509,
+            "predicted": 509
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 509,
+            "predicted": 509
+          }
+        },
+        "URL_CREDENTIALS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 474,
+            "predicted": 474
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 474,
+            "predicted": 474
+          }
+        }
+      },
+      "speed": {
+        "analyze": {
+          "mb_per_s": 36.29,
+          "bytes": 110742112,
+          "seconds": 3.05,
+          "peak_rss_mb": 50.7
+        },
+        "shared": {
+          "mb_per_s": 33.9,
+          "bytes": 102223488,
+          "seconds": 3.02,
+          "peak_rss_mb": 50.3
+        },
+        "redact": {
+          "mb_per_s": 14.01,
+          "bytes": 42593120,
+          "seconds": 3.04,
+          "peak_rss_mb": 71.1
+        },
+        "batch4": {
+          "mb_per_s": 43.82,
+          "bytes": 132038672,
+          "seconds": 3.01,
+          "peak_rss_mb": 107.3
+        },
+        "large": {
+          "mb_per_s": 55.7,
+          "bytes": 167673090,
+          "seconds": 3.01,
+          "peak_rss_mb": 58.5
+        }
+      }
+    },
+    "presidio": {
+      "versions": {
+        "presidio-analyzer": "2.2.366",
+        "spacy": "3.8.18"
+      },
+      "supported": [
+        "EMAIL_ADDRESS",
+        "PHONE_NUMBER",
+        "CREDIT_CARD",
+        "US_SSN",
+        "IBAN_CODE",
+        "IP_ADDRESS"
+      ],
+      "speed_sample_docs": 2000,
+      "accuracy": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 0.7078,
+            "recall": 0.7589,
+            "f1": 0.7325,
+            "gold": 6573,
+            "predicted": 7047
+          },
+          "overlap": {
+            "precision": 0.9327,
+            "recall": 1.0,
+            "f1": 0.9652,
+            "gold": 6573,
+            "predicted": 7047
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 0.7214,
+            "recall": 0.8722,
+            "f1": 0.7897,
+            "gold": 6603,
+            "predicted": 7983
+          },
+          "overlap": {
+            "precision": 0.7214,
+            "recall": 0.8722,
+            "f1": 0.7897,
+            "gold": 6603,
+            "predicted": 7983
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          }
+        },
+        "US_SSN": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 0.8985,
+            "f1": 0.9466,
+            "gold": 2612,
+            "predicted": 2347
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 0.8985,
+            "f1": 0.9466,
+            "gold": 2612,
+            "predicted": 2347
+          }
+        },
+        "IBAN_CODE": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          }
+        },
+        "IP_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          }
+        },
+        "API_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "JWT": {
+          "strict": null,
+          "overlap": null
+        },
+        "PRIVATE_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "URL_CREDENTIALS": {
+          "strict": null,
+          "overlap": null
+        }
+      },
+      "accuracy_unreserved": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 0.7078,
+            "recall": 0.7589,
+            "f1": 0.7325,
+            "gold": 6573,
+            "predicted": 7047
+          },
+          "overlap": {
+            "precision": 0.9327,
+            "recall": 1.0,
+            "f1": 0.9652,
+            "gold": 6573,
+            "predicted": 7047
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 0.6919,
+            "recall": 1.0,
+            "f1": 0.8179,
+            "gold": 4995,
+            "predicted": 7219
+          },
+          "overlap": {
+            "precision": 0.6919,
+            "recall": 1.0,
+            "f1": 0.8179,
+            "gold": 4995,
+            "predicted": 7219
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4596,
+            "predicted": 4596
+          }
+        },
+        "US_SSN": {
+          "strict": null,
+          "overlap": null
+        },
+        "IBAN_CODE": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 4614,
+            "predicted": 4614
+          }
+        },
+        "IP_ADDRESS": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0,
+            "gold": 2592,
+            "predicted": 2592
+          }
+        },
+        "API_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "JWT": {
+          "strict": null,
+          "overlap": null
+        },
+        "PRIVATE_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "URL_CREDENTIALS": {
+          "strict": null,
+          "overlap": null
+        }
+      },
+      "speed": {
+        "analyze": {
+          "mb_per_s": 0.09249,
+          "bytes": 428096,
+          "seconds": 4.63,
+          "peak_rss_mb": 125.5
+        },
+        "shared": {
+          "mb_per_s": 0.1228,
+          "bytes": 428096,
+          "seconds": 3.49,
+          "peak_rss_mb": 120.6
+        }
+      }
+    },
+    "scrubadub": {
+      "versions": {
+        "scrubadub": "2.0.1"
+      },
+      "supported": [
+        "EMAIL_ADDRESS",
+        "PHONE_NUMBER",
+        "CREDIT_CARD",
+        "US_SSN"
+      ],
+      "speed_sample_docs": 2000,
+      "accuracy": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 0.6633,
+            "recall": 0.7476,
+            "f1": 0.703,
+            "gold": 6573,
+            "predicted": 7408
+          },
+          "overlap": {
+            "precision": 0.8873,
+            "recall": 1.0,
+            "f1": 0.9403,
+            "gold": 6573,
+            "predicted": 7408
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 0.9124,
+            "recall": 0.8722,
+            "f1": 0.8918,
+            "gold": 6603,
+            "predicted": 6312
+          },
+          "overlap": {
+            "precision": 0.9124,
+            "recall": 0.8722,
+            "f1": 0.8918,
+            "gold": 6603,
+            "predicted": 6312
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 0.0742,
+            "f1": 0.1381,
+            "gold": 4596,
+            "predicted": 341
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 0.0742,
+            "f1": 0.1381,
+            "gold": 4596,
+            "predicted": 341
+          }
+        },
+        "US_SSN": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "gold": 2612,
+            "predicted": 0
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "gold": 2612,
+            "predicted": 0
+          }
+        },
+        "IBAN_CODE": {
+          "strict": null,
+          "overlap": null
+        },
+        "IP_ADDRESS": {
+          "strict": null,
+          "overlap": null
+        },
+        "API_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "JWT": {
+          "strict": null,
+          "overlap": null
+        },
+        "PRIVATE_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "URL_CREDENTIALS": {
+          "strict": null,
+          "overlap": null
+        }
+      },
+      "accuracy_unreserved": {
+        "EMAIL_ADDRESS": {
+          "strict": {
+            "precision": 0.6633,
+            "recall": 0.7476,
+            "f1": 0.703,
+            "gold": 6573,
+            "predicted": 7408
+          },
+          "overlap": {
+            "precision": 0.8873,
+            "recall": 1.0,
+            "f1": 0.9403,
+            "gold": 6573,
+            "predicted": 7408
+          }
+        },
+        "PHONE_NUMBER": {
+          "strict": {
+            "precision": 0.9003,
+            "recall": 1.0,
+            "f1": 0.9475,
+            "gold": 4995,
+            "predicted": 5548
+          },
+          "overlap": {
+            "precision": 0.9003,
+            "recall": 1.0,
+            "f1": 0.9475,
+            "gold": 4995,
+            "predicted": 5548
+          }
+        },
+        "CREDIT_CARD": {
+          "strict": {
+            "precision": 1.0,
+            "recall": 0.0742,
+            "f1": 0.1381,
+            "gold": 4596,
+            "predicted": 341
+          },
+          "overlap": {
+            "precision": 1.0,
+            "recall": 0.0742,
+            "f1": 0.1381,
+            "gold": 4596,
+            "predicted": 341
+          }
+        },
+        "US_SSN": {
+          "strict": null,
+          "overlap": null
+        },
+        "IBAN_CODE": {
+          "strict": null,
+          "overlap": null
+        },
+        "IP_ADDRESS": {
+          "strict": null,
+          "overlap": null
+        },
+        "API_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "JWT": {
+          "strict": null,
+          "overlap": null
+        },
+        "PRIVATE_KEY": {
+          "strict": null,
+          "overlap": null
+        },
+        "URL_CREDENTIALS": {
+          "strict": null,
+          "overlap": null
+        }
+      },
+      "speed": {
+        "analyze": {
+          "mb_per_s": 0.7586,
+          "bytes": 2354528,
+          "seconds": 3.1,
+          "peak_rss_mb": 201.0
+        },
+        "shared": {
+          "mb_per_s": 0.8149,
+          "bytes": 2568576,
+          "seconds": 3.15,
+          "peak_rss_mb": 202.2
+        }
+      }
+    }
+  },
+  "comparison": {
+    "overlap_f1": {
+      "EMAIL_ADDRESS": {
+        "redacto": 1.0,
+        "presidio": 0.9652
+      },
+      "PHONE_NUMBER": {
+        "redacto": 1.0,
+        "presidio": 0.7897
+      },
+      "CREDIT_CARD": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      },
+      "US_SSN": {
+        "redacto": 1.0,
+        "presidio": 0.9466
+      },
+      "IBAN_CODE": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      },
+      "IP_ADDRESS": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      }
+    },
+    "overlap_f1_unreserved": {
+      "EMAIL_ADDRESS": {
+        "redacto": 1.0,
+        "presidio": 0.9652
+      },
+      "PHONE_NUMBER": {
+        "redacto": 1.0,
+        "presidio": 0.8179
+      },
+      "CREDIT_CARD": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      },
+      "US_SSN": {
+        "redacto": null,
+        "presidio": null
+      },
+      "IBAN_CODE": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      },
+      "IP_ADDRESS": {
+        "redacto": 1.0,
+        "presidio": 1.0
+      }
+    },
+    "speed_ratio": 276.1,
+    "speed_ratio_defaults": 392.4
+  }
+}

@@ -1,5 +1,5 @@
 # One command checks every layer: `make check`. Run from the repo root.
-.PHONY: check rust python integrations bench-smoke bench-stream bench-batch
+.PHONY: check rust python integrations bench-smoke bench-stream bench-batch bench bench-compare
 
 check: rust python
 
@@ -39,3 +39,18 @@ bench-stream:
 bench-batch:
 	uv run --no-sync maturin develop --uv --release --quiet
 	uv run --no-sync python bench/batch.py
+
+# Benchmark (F11): seeded synthetic corpus (20k docs), per-entity accuracy and MB/s, gated against
+# the committed results (corpus hash, strict P/R >= 0.98, speed, the committed comparison).
+# Redacto only and offline. `make bench-compare` reruns redacto, Presidio regex-only (blank spaCy
+# tokenizer, no model) and scrubadub and rewrites bench/results/latest.json: every published number.
+BENCH_BASELINES = --with 'presidio-analyzer==2.2.*' --with 'spacy==3.8.*' --with 'scrubadub==2.0.*'
+
+bench:
+	uv run --no-sync maturin develop --uv --release --quiet
+	uv run --no-sync python bench/run.py --tools redacto --out target/bench/run.json
+	uv run --no-sync python bench/gate.py --committed bench/results/latest.json --run target/bench/run.json
+
+bench-compare:
+	uv run --no-sync maturin develop --uv --release --quiet
+	uv run --no-sync $(BENCH_BASELINES) python bench/run.py --tools redacto,presidio,scrubadub --out bench/results/latest.json

@@ -314,8 +314,9 @@ impl Allow {
 /// A set of detectors, built once and shared freely across threads.
 pub struct Analyzer {
     detectors: Vec<Detector>,
-    /// One multi-pattern search over every `Digits` detector, used only to find start points.
-    digits: Option<meta::Regex>,
+    /// One multi-pattern search over every `Digits` detector, run anchored to find start
+    /// points, and the bytes any of them can begin with.
+    digits: Option<(meta::Regex, [bool; 256])>,
     dictionaries: Vec<Dictionary>,
     allow: Allow,
 }
@@ -400,8 +401,10 @@ impl Analyzer {
             .map(|d| d.pattern.as_str())
             .collect();
         // The shared pass has no useful literal either; its prefilter would fire on spaces/dashes.
-        let digits = (!refs.is_empty())
-            .then(|| build_regex(&refs, false, false).expect("built-in patterns compile"));
+        let digits = (!refs.is_empty()).then(|| {
+            let regex = build_regex(&refs, false, false).expect("built-in patterns compile");
+            (regex, first_bytes(&refs))
+        });
         Analyzer {
             detectors,
             digits,
@@ -541,9 +544,10 @@ impl Analyzer {
                 Lane::Digits => digit_members.push(i),
             }
         }
-        if let (Some(digits), false) = (&self.digits, digit_members.is_empty()) {
+        if let (Some((digits, first)), false) = (&self.digits, digit_members.is_empty()) {
             scan_digits(
                 digits,
+                first,
                 &self.detectors,
                 &digit_members,
                 hay,
@@ -717,10 +721,17 @@ fn resume_rejected(d: &Detector, hay: &[u8], start: usize) -> usize {
     }
 }
 
-/// The digits lane: `starts` finds the next position where any member can match; every member
-/// is tried anchored there. `next[k]` mirrors a solo scan resuming after an accepted match.
+/// The digits lane: at each position where any member could start, one anchored search of
+/// `starts` (all members at once) says whether one matches; if so every member is tried anchored
+/// there. `next[k]` mirrors a solo scan resuming after an accepted match.
+///
+/// Every member keeps its match's start (its validator only trims the end) and needs a
+/// non-alphanumeric byte on its left (`Edge::Number`), so a position whose left neighbour is
+/// alphanumeric is never tried, nor one whose byte cannot begin any member (`first`)
+/// (`digit_lane_members_keep_their_start` holds that rule). No search ever runs backwards.
 fn scan_digits(
     starts: &meta::Regex,
+    first: &[bool; 256],
     detectors: &[Detector],
     members: &[usize],
     hay: &[u8],
@@ -728,27 +739,58 @@ fn scan_digits(
     found: &mut impl FnMut(usize, usize, usize, (usize, usize)),
 ) {
     let mut next = vec![from; members.len()];
-    let mut pos = from;
-    while pos <= hay.len() {
-        let Some(m) = starts.search(&Input::new(hay).range(pos..)) else {
-            break;
-        };
-        let s = m.start();
+    let mut word = from > 0 && hay[from - 1].is_ascii_alphanumeric();
+    for (s, &byte) in hay.iter().enumerate().skip(from) {
+        let try_here = !word && first[usize::from(byte)];
+        word = byte.is_ascii_alphanumeric();
+        if !try_here {
+            continue;
+        }
+        let here = |r: &meta::Regex| r.search(&Input::new(hay).range(s..).anchored(Anchored::Yes));
+        if here(starts).is_none() {
+            continue;
+        }
         for (k, &i) in members.iter().enumerate() {
             if s < next[k] {
                 continue;
             }
             let d = &detectors[i];
-            let anchored = Input::new(hay).range(s..).anchored(Anchored::Yes);
-            if let Some(mm) = d.regex.search(&anchored) {
+            if let Some(mm) = here(&d.regex) {
                 if let Some((a, b)) = accept(d, hay, (mm.start(), mm.end())) {
                     found(i, a, b, (mm.start(), mm.end()));
                     next[k] = resume_after(d, (mm.start(), mm.end()), b);
                 }
             }
         }
-        pos = s + 1;
     }
+}
+
+/// Bytes a match of any of `patterns` can begin with (all of them if one can match empty or
+/// the set cannot be worked out).
+fn first_bytes(patterns: &[&str]) -> [bool; 256] {
+    use regex_syntax::hir::literal::{ExtractKind, Extractor};
+    let mut extractor = Extractor::new();
+    extractor
+        .kind(ExtractKind::Prefix)
+        .limit_class(256)
+        .limit_literal_len(1)
+        .limit_total(512);
+    let config = syntax::Config::new().unicode(false).utf8(false);
+    let mut set = [false; 256];
+    for pattern in patterns {
+        let Ok(hir) = syntax::parse_with(pattern, &config) else {
+            return [true; 256];
+        };
+        match extractor.extract(&hir).literals() {
+            Some(lits) if lits.iter().all(|l| !l.as_bytes().is_empty()) => {
+                for l in lits {
+                    set[usize::from(l.as_bytes()[0])] = true;
+                }
+            }
+            _ => return [true; 256],
+        }
+    }
+    set
 }
 
 fn edges_ok(edge: Edge, hay: &[u8], s: usize, e: usize) -> bool {
@@ -818,6 +860,146 @@ mod tests {
             .into_iter()
             .map(|f| (f.entity.to_string(), text[f.start..f.end].to_string()))
             .collect()
+    }
+
+    #[test]
+    fn digit_lane_members_keep_their_start() {
+        // `scan_digits` skips starts with an alphanumeric left neighbour: sound only while every
+        // member needs a clean left edge and its validator never moves the start.
+        for &(entity, _, group, check, edge, _, lane) in BUILTIN {
+            if lane == Lane::Digits {
+                assert_eq!(group, 0, "{entity}");
+                assert!(matches!(edge, Edge::Number | Edge::Colon), "{entity}");
+                assert!(
+                    matches!(
+                        check,
+                        Check::Ssn | Check::Card | Check::Iban | Check::Ipv4 | Check::PhoneNanp
+                    ),
+                    "{entity}: {check:?} may move the start"
+                );
+            }
+        }
+    }
+
+    /// The digits lane as it was before the start skipping: an unanchored search for the next
+    /// start, every member tried anchored there, then one byte on.
+    fn reference_digits(a: &Analyzer, members: &[usize], hay: &[u8], from: usize) -> Vec<Hit4> {
+        let (starts, _) = a.digits.as_ref().expect("built-ins have a digits lane");
+        let mut out = Vec::new();
+        let mut next = vec![from; members.len()];
+        let mut pos = from;
+        while pos <= hay.len() {
+            let Some(m) = starts.search(&Input::new(hay).range(pos..)) else {
+                break;
+            };
+            let s = m.start();
+            for (k, &i) in members.iter().enumerate() {
+                let d = &a.detectors[i];
+                let anchored = Input::new(hay).range(s..).anchored(Anchored::Yes);
+                if s >= next[k] {
+                    if let Some(mm) = d.regex.search(&anchored) {
+                        if let Some((x, y)) = accept(d, hay, (mm.start(), mm.end())) {
+                            out.push((i, x, y, (mm.start(), mm.end())));
+                            next[k] = resume_after(d, (mm.start(), mm.end()), y);
+                        }
+                    }
+                }
+            }
+            pos = s + 1;
+        }
+        out
+    }
+
+    type Hit4 = (usize, usize, usize, (usize, usize));
+
+    #[test]
+    fn digit_lane_matches_the_unskipped_scan() {
+        let a = Analyzer::builtin();
+        let (starts, first) = a.digits.as_ref().expect("built-ins have a digits lane");
+        let members: Vec<usize> = (0..a.detectors.len())
+            .filter(|&i| a.detectors[i].lane == Lane::Digits)
+            .collect();
+        let pieces = [
+            "4111 1111 1111 1111",
+            "4111111111111111",
+            "3782-822463-10005",
+            "GB82TEST12345678901234",
+            "NL91 TEST 0417 1643 00",
+            "987-65-4321",
+            "(212) 555-0142",
+            "1-212-555-0101",
+            "212.555.0199",
+            "192.0.2.1",
+            "203.0.113.255",
+            "2026-12-08",
+            "10:47:00",
+            "v1.2.3",
+            "x",
+            "A",
+            "Q7",
+            "é",
+            "—",
+            " ",
+            "-",
+            ".",
+            "(",
+            ")",
+            "+",
+            ":",
+            ",",
+            "=",
+            "0",
+            "9",
+            "12",
+            "\n",
+        ];
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rand = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        for _ in 0..4000 {
+            let mut text = String::new();
+            for _ in 0..rand(12) {
+                text.push_str(pieces[rand(pieces.len())]);
+            }
+            let hay = text.as_bytes();
+            let from = rand(hay.len() + 1);
+            let mut got = Vec::new();
+            scan_digits(
+                starts,
+                first,
+                &a.detectors,
+                &members,
+                hay,
+                from,
+                &mut |i, x, y, w| got.push((i, x, y, w)),
+            );
+            assert_eq!(
+                got,
+                reference_digits(&a, &members, hay, from),
+                "{text:?} from {from}"
+            );
+        }
+    }
+
+    #[test]
+    fn first_bytes_of_the_digit_lane() {
+        let set = first_bytes(&[r"[0-9]{3}-[0-9]{2}", r"(?:1[ .-])?\([2-9]", r"[A-Z]{2}"]);
+        let want: Vec<u8> = b"("
+            .iter()
+            .copied()
+            .chain(b'0'..=b'9')
+            .chain(b'A'..=b'Z')
+            .collect();
+        let got: Vec<u8> = (0..=255u8).filter(|&b| set[usize::from(b)]).collect();
+        assert_eq!(got, want);
+        assert!(
+            first_bytes(&["a?"]).iter().all(|&b| b),
+            "empty match: every byte"
+        );
     }
 
     #[test]

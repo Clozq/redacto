@@ -353,6 +353,7 @@ dependencies = [
  "getrandom",
  "rayon",
  "regex-automata",
+ "regex-syntax",
  "serde",
  "serde_json",
  "zeroize",
