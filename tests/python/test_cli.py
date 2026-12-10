@@ -64,8 +64,8 @@ def test_redact_stdin_with_yaml_config_equals_the_library(tmp_path: Path) -> Non
 
 def test_redact_files_in_turn_share_one_session(tmp_path: Path) -> None:
     a, b = tmp_path / "a.log", tmp_path / "b.log"
-    a.write_text("from jane@example.com\n")
-    b.write_text("to jane@example.com\n")
+    a.write_text("from jane@example.com\n", newline="\n")
+    b.write_text("to jane@example.com\n", newline="\n")
     got = cli(
         "redact", "--pseudonym", "--key-env", "REDACTO_KEY", str(a), "-", str(b), stdin=b"x\n"
     )
@@ -99,7 +99,9 @@ def test_redact_streams_in_constant_memory(tmp_path: Path) -> None:
 # T3 ---------------------------------------------------------------------------------------------
 def test_exit_codes(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({"rules": [{"name": "r", "entity": "X", "pattern": "("}]}))
+    bad.write_text(
+        json.dumps({"rules": [{"name": "r", "entity": "X", "pattern": "("}]}), newline="\n"
+    )
     vault = tmp_path / "v.vault"
     assert cli("redact", stdin=b"ok\n").returncode == 0
     assert cli("analyze", str(tmp_path / "missing.log")).returncode == 1
@@ -119,9 +121,9 @@ def test_exit_codes(tmp_path: Path) -> None:
 
 def test_config_and_key_mistakes_never_escape_as_tracebacks(tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
-    broken.write_text("rules: [\n")
+    broken.write_text("rules: [\n", newline="\n")
     listed = tmp_path / "list.json"
-    listed.write_text("[1, 2]")
+    listed.write_text("[1, 2]", newline="\n")
     for config in (broken, listed):
         got = cli("redact", "--config", str(config), stdin=b"x")
         assert got.returncode == 2 and b"Traceback" not in got.stderr, got.stderr
@@ -147,7 +149,7 @@ def test_vault_is_kept_when_the_run_stops_early(tmp_path: Path) -> None:
     vault = tmp_path / "run.vault"
     common = ["--vault", str(vault), "--vault-key-env", "REDACTO_VAULT_KEY"]
     src = tmp_path / "in.log"
-    src.write_text("from jane@example.com\n")
+    src.write_text("from jane@example.com\n", newline="\n")
     got = cli("redact", "--pseudonym", "--key-env", "REDACTO_KEY", *common, str(src), "missing.log")
     assert got.returncode == 1 and vault.exists()
     back = cli("restore", *common, stdin=got.stdout)
@@ -233,7 +235,7 @@ def test_analyze_show_values_and_stdin() -> None:
 @pytest.mark.skipif(os.name != "posix", reason="needs a shell pipe")
 def test_broken_pipe_is_quiet(tmp_path: Path) -> None:
     src = tmp_path / "big.log"
-    src.write_text("jane@example.com\n" * 200_000)
+    src.write_text("jane@example.com\n" * 200_000, newline="\n")
     vault = tmp_path / "run.vault"
     cmd = (
         f"{sys.executable} -m redacto redact --pseudonym --key-env REDACTO_KEY --vault {vault}"

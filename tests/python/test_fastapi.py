@@ -552,7 +552,7 @@ def test_range_requests_get_the_whole_redacted_body(tmp_path: Path) -> None:
     from fastapi.responses import FileResponse
 
     page = tmp_path / "notes.txt"
-    page.write_text(f"write to {EMAIL} today\n", encoding="utf-8")
+    page.write_text(f"write to {EMAIL} today\n", encoding="utf-8", newline="\n")
     app = FastAPI()
     app.add_middleware(RedactoMiddleware)
 

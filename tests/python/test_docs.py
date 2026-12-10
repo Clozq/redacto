@@ -35,6 +35,9 @@ sys.path.insert(0, str(ROOT / "bench"))
 
 import report  # noqa: E402
 
+# The pages' examples are POSIX shell and paths; CI runs them on Linux and macOS.
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="examples are POSIX shell")
+
 NOT_PAGES = {"target", "node_modules", "__pycache__"}
 PAGES = sorted(
     p

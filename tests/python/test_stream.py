@@ -44,7 +44,7 @@ def test_bytes_and_file_objects_and_invalid_utf8() -> None:
 
 def test_redact_file_paths_and_objects(tmp_path: Path) -> None:
     src = tmp_path / "in.log"
-    src.write_text(TEXT, encoding="utf-8")
+    src.write_text(TEXT, encoding="utf-8", newline="\n")
     dst = tmp_path / "out.log"
     written = redacto.redact_file(src, dst)
     want = redacto.redact(TEXT).text
@@ -119,9 +119,9 @@ def test_errors_surface_at_the_call() -> None:
 
 def test_redact_file_through_a_symlink_replaces_the_target(tmp_path: Path) -> None:
     src = tmp_path / "in.log"
-    src.write_text(LINE, encoding="utf-8")
+    src.write_text(LINE, encoding="utf-8", newline="\n")
     real = tmp_path / "real.log"
-    real.write_text("old", encoding="utf-8")
+    real.write_text("old", encoding="utf-8", newline="\n")
     link = tmp_path / "link.log"
     link.symlink_to(real)
     redacto.redact_file(src, link)
