@@ -104,7 +104,7 @@ def _env_key(name: str | None, what: str) -> bytes | None:
     if name is None:
         return None
     # Raw bytes on POSIX: a key of random bytes need not be valid UTF-8.
-    if os.name == "posix":
+    if sys.platform != "win32":
         value = os.environb.get(os.fsencode(name))
     else:
         text = os.environ.get(name)

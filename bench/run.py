@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import platform
-import resource
 import subprocess
 import sys
 import time
@@ -28,6 +27,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+
+if sys.platform != "win32":
+    import resource
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -153,12 +155,15 @@ def load(path: Path) -> list[dict[str, object]]:
         return [json.loads(line) for line in f]
 
 
-def peak_rss_mb() -> float:
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return round(peak / (1 << 20) if sys.platform == "darwin" else peak / 1024, 1)
+def peak_rss_mb() -> float | None:
+    """Peak resident memory of this process in MB; None on Windows, which has no getrusage."""
+    if sys.platform != "win32":
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return round(peak / (1 << 20) if sys.platform == "darwin" else peak / 1024, 1)
+    return None
 
 
-def speed(tool: str, mode: str, texts: list[str], min_seconds: float) -> dict[str, float]:
+def speed(tool: str, mode: str, texts: list[str], min_seconds: float) -> dict[str, float | None]:
     """Time whole passes over `texts` until `min_seconds`; MB/s over UTF-8 bytes."""
     size = sum(len(t.encode("utf-8")) for t in texts)
     if tool == "redacto":

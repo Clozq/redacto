@@ -125,7 +125,7 @@ def test_config_and_key_mistakes_never_escape_as_tracebacks(tmp_path: Path) -> N
     for config in (broken, listed):
         got = cli("redact", "--config", str(config), stdin=b"x")
         assert got.returncode == 2 and b"Traceback" not in got.stderr, got.stderr
-    if os.name == "posix":
+    if sys.platform != "win32":
         raw = KEY.encode() + b"\xff\xfe"  # random-byte keys need not be UTF-8
         got = subprocess.run(
             [sys.executable, "-m", "redacto", "redact", "--pseudonym", "--key-env", "RAW_KEY"],

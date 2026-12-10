@@ -48,7 +48,7 @@ jobs:
         include:
           - runner: macos-15-intel
             target: x86_64
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -104,7 +104,7 @@ jobs:
           - {runner: ubuntu-latest, wheel: wheel-linux-x86_64-manylinux2014}
           - {runner: ubuntu-24.04-arm, wheel: wheel-linux-aarch64-manylinux2014}
           - {runner: macos-15-intel, wheel: wheel-macos-x86_64}
-          - {runner: macos-14, wheel: wheel-macos-aarch64}
+          - {runner: macos-15, wheel: wheel-macos-aarch64}
           - {runner: windows-latest, wheel: wheel-windows-x64}
         python: ["3.11", "3.13"]
     runs-on: ${{ matrix.platform.runner }}

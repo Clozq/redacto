@@ -495,7 +495,32 @@ def test_deep_json_never_fails_open() -> None:
     client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
     too_deep = "[" * 100_000 + json.dumps(EMAIL) + "]" * 100_000  # json.loads recursion limit
     r = client.post("/echo", content=too_deep, headers={"content-type": "application/json"})
-    assert r.status_code == 400 and EMAIL not in r.text  # unparseable for the app too: refused
+    # Python 3.14+ limits JSON depth by stack size, not a fixed count, so this body may parse.
+    # Either way it never reaches the app unredacted: refused, or parsed and redacted.
+    assert EMAIL not in r.text
+    if r.status_code == 200:
+        assert "<EMAIL_ADDRESS>" in r.text
+    else:
+        assert r.status_code == 400
+
+
+@pytest.mark.parametrize("step", ["read", "write"])
+def test_json_too_deep_to_read_or_write_is_refused(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import redacto._web as web
+
+    def too_deep(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError
+
+    body = json.dumps({"note": f"mail {EMAIL}"}).encode()
+    client = TestClient(echo_app(rules=[Rule("/echo", response=False)]))
+    if step == "read":
+        monkeypatch.setattr(json, "loads", too_deep)  # the module redacto._web reads with
+    else:  # only the redacted body's writer: the refusal reply is written by fastapi's own import
+        monkeypatch.setattr(web, "_dump", too_deep)
+    r = client.post("/echo", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 400 and EMAIL not in r.text
 
 
 def test_decorator_redacts_nested_models_tuples_and_dataclasses() -> None:

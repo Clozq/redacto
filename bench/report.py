@@ -93,7 +93,7 @@ def render(results: dict[str, Any]) -> str:
         for mode, s in data["speed"].items():
             lines.append(
                 f"| {TOOLS[t]} | {mode}: {MODES[mode]} | {data['speed_sample_docs']} "
-                f"| {s['mb_per_s']} | {s['peak_rss_mb']} |"
+                f"| {s['mb_per_s']} | {'n/a' if s['peak_rss_mb'] is None else s['peak_rss_mb']} |"
             )
     lines += [
         "",

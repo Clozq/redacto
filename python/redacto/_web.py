@@ -387,7 +387,10 @@ def redact_request_body(
             except UnicodeDecodeError:
                 return None
             return None if "\x00" in text else scrub(text).encode("utf-8")
-        return _dump(redact_json(value, scrub, paths)).encode(encoding)
+        try:
+            return _dump(redact_json(value, scrub, paths)).encode(encoding)
+        except RecursionError:  # parsed, but too deep to write back out: refused, never passed on
+            raise BodyRefusedError(400, "Request body is nested too deeply") from None
     if kind is None:
         return None
     codec = _request_codec(charset or "utf-8")
