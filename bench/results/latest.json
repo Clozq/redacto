@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-09",
+  "generated": "2026-12-10",
   "machine": {
     "cpu": "Apple M3 Ultra",
     "cpus": 28,
@@ -25,7 +25,7 @@
   "tools": {
     "redacto": {
       "versions": {
-        "redacto": "0.0.1"
+        "redacto": "0.1.0"
       },
       "supported": [
         "EMAIL_ADDRESS",
@@ -354,34 +354,34 @@
       },
       "speed": {
         "analyze": {
-          "mb_per_s": 36.29,
-          "bytes": 110742112,
-          "seconds": 3.05,
+          "mb_per_s": 34.15,
+          "bytes": 104353144,
+          "seconds": 3.06,
           "peak_rss_mb": 50.7
         },
         "shared": {
-          "mb_per_s": 33.9,
-          "bytes": 102223488,
-          "seconds": 3.02,
-          "peak_rss_mb": 50.3
+          "mb_per_s": 32.87,
+          "bytes": 100093832,
+          "seconds": 3.04,
+          "peak_rss_mb": 50.6
         },
         "redact": {
-          "mb_per_s": 14.01,
-          "bytes": 42593120,
-          "seconds": 3.04,
-          "peak_rss_mb": 71.1
+          "mb_per_s": 14.22,
+          "bytes": 44722776,
+          "seconds": 3.14,
+          "peak_rss_mb": 69.2
         },
         "batch4": {
-          "mb_per_s": 43.82,
-          "bytes": 132038672,
+          "mb_per_s": 45.35,
+          "bytes": 136297984,
           "seconds": 3.01,
-          "peak_rss_mb": 107.3
+          "peak_rss_mb": 87.8
         },
         "large": {
-          "mb_per_s": 55.7,
+          "mb_per_s": 55.23,
           "bytes": 167673090,
-          "seconds": 3.01,
-          "peak_rss_mb": 58.5
+          "seconds": 3.04,
+          "peak_rss_mb": 59.9
         }
       }
     },
@@ -617,16 +617,16 @@
       },
       "speed": {
         "analyze": {
-          "mb_per_s": 0.09249,
+          "mb_per_s": 0.08863,
           "bytes": 428096,
-          "seconds": 4.63,
-          "peak_rss_mb": 125.5
+          "seconds": 4.83,
+          "peak_rss_mb": 125.3
         },
         "shared": {
-          "mb_per_s": 0.1228,
+          "mb_per_s": 0.1099,
           "bytes": 428096,
-          "seconds": 3.49,
-          "peak_rss_mb": 120.6
+          "seconds": 3.9,
+          "peak_rss_mb": 121.3
         }
       }
     },
@@ -811,16 +811,16 @@
       },
       "speed": {
         "analyze": {
-          "mb_per_s": 0.7586,
-          "bytes": 2354528,
-          "seconds": 3.1,
-          "peak_rss_mb": 201.0
+          "mb_per_s": 0.7081,
+          "bytes": 2140480,
+          "seconds": 3.02,
+          "peak_rss_mb": 201.3
         },
         "shared": {
-          "mb_per_s": 0.8149,
-          "bytes": 2568576,
-          "seconds": 3.15,
-          "peak_rss_mb": 202.2
+          "mb_per_s": 0.7458,
+          "bytes": 2354528,
+          "seconds": 3.16,
+          "peak_rss_mb": 201.1
         }
       }
     }
@@ -878,7 +878,7 @@
         "presidio": 1.0
       }
     },
-    "speed_ratio": 276.1,
-    "speed_ratio_defaults": 392.4
+    "speed_ratio": 299.1,
+    "speed_ratio_defaults": 385.3
   }
 }
