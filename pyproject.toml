@@ -19,6 +19,13 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Clozq/redacto"
+Documentation = "https://github.com/Clozq/redacto/tree/main/docs"
+Source = "https://github.com/Clozq/redacto"
+Issues = "https://github.com/Clozq/redacto/issues"
+Changelog = "https://github.com/Clozq/redacto/releases"
+
 [project.scripts]
 redacto = "redacto.cli:main"
 

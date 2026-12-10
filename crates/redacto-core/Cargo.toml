@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 readme = "../../README.md"
+repository = "https://github.com/Clozq/redacto"
+homepage = "https://github.com/Clozq/redacto"
+documentation = "https://docs.rs/redacto-core"
 keywords = ["pii", "redaction", "privacy", "pseudonymization", "presidio"]
 categories = ["text-processing"]
 
