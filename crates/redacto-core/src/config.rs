@@ -585,7 +585,10 @@ mod tests {
         let e = engine(
             json!({"dictionaries": [{"name": "people", "entity": "PERSON", "terms": terms}]}),
         );
-        assert!(t.elapsed().as_millis() < 100, "{:?}", t.elapsed());
+        // 100 ms is the target for optimized builds; unoptimized test builds on shared CI
+        // runners get headroom so the check measures the algorithm, not the machine.
+        let limit = if cfg!(debug_assertions) { 500 } else { 100 };
+        assert!(t.elapsed().as_millis() < limit, "{:?}", t.elapsed());
         assert_eq!(
             found(&e, "hi Name42 Surname42."),
             pairs(&[("PERSON", "Name42 Surname42")])
