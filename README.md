@@ -2,9 +2,10 @@
 
 Fast, deterministic PII and secrets redaction for Python, with a Rust core.
 
-> Early development. Nothing here is released yet.
+> Alpha: 0.1.0 is the first release, and the API may still change before 1.0.
+> [Benchmark](BENCHMARK.md) · [Docs](docs/) · [Security policy](SECURITY.md)
 
-What it will do (v0.1):
+What it does:
 
 - find emails, phone numbers, SSNs, credit cards, IBANs, IP addresses, API keys, JWTs and private keys in one pass;
 - replace them with stable pseudonyms (`alice@example.com` → `<EMAIL_ADDRESS_7F3A2C1B>`, the same every time for
